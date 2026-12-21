@@ -1959,3 +1959,60 @@ fn a_market_without_a_session_trades_to_the_end_of_its_bar() {
     assert_eq!(hours(Grid::Utc).traded_until(&late), late.close_time);
     assert!(hours(Grid::UsEquities).traded_until(&late) < late.open_time);
 }
+
+#[test]
+fn mainland_sessions_anchor_intraday_buckets_to_each_half_of_the_day() {
+    let grid = Grid::China;
+    let morning_open = day(2026, 12, 21) - 8 * HOUR_MS + 9 * HOUR_MS + 30 * MINUTE_MS;
+    let afternoon_open = day(2026, 12, 21) - 8 * HOUR_MS + 13 * HOUR_MS;
+    assert_eq!(grid.bucket_start_ms(Timeframe::HOUR_1, morning_open), morning_open);
+    assert_eq!(
+        grid.next_bucket_start_ms(Timeframe::HOUR_1, morning_open),
+        morning_open + HOUR_MS
+    );
+    let second_hour = morning_open + HOUR_MS;
+    assert_eq!(
+        grid.next_bucket_start_ms(Timeframe::HOUR_1, second_hour),
+        morning_open + 2 * HOUR_MS,
+        "the one hour bar ends at the morning close"
+    );
+    assert_eq!(
+        grid.bucket_start_ms(Timeframe::HOUR_1, afternoon_open),
+        afternoon_open
+    );
+    assert_eq!(
+        grid.next_bucket_start_ms(Timeframe::HOUR_1, afternoon_open + HOUR_MS),
+        afternoon_open + 2 * HOUR_MS
+    );
+
+    let two_hour = tf(2, TimeUnit::Hour);
+    assert_eq!(grid.bucket_start_ms(two_hour, second_hour), morning_open);
+    assert_eq!(
+        grid.next_bucket_start_ms(two_hour, morning_open),
+        morning_open + 2 * HOUR_MS
+    );
+    assert_eq!(
+        grid.bucket_start_ms(two_hour, afternoon_open + HOUR_MS),
+        afternoon_open
+    );
+
+    // The close of Friday sends the next bar to Monday's open, and the lunch break belongs to
+    // the afternoon's first bar.
+    let friday_close = day(2026, 12, 18) - 8 * HOUR_MS + 15 * HOUR_MS;
+    assert_eq!(
+        grid.next_bucket_start_ms(Timeframe::HOUR_1, friday_close),
+        morning_open
+    );
+    let lunch = day(2026, 12, 21) - 8 * HOUR_MS + 12 * HOUR_MS;
+    assert!(!grid.is_open(lunch));
+    assert!(!grid.is_trading(lunch));
+    assert!(grid.is_open(morning_open));
+    assert_eq!(
+        grid.bucket_start_ms(Timeframe::HOUR_1, lunch),
+        afternoon_open
+    );
+    assert_eq!(
+        grid.bucket_start_ms(Timeframe::DAY_1, morning_open),
+        day(2026, 12, 21) - 8 * HOUR_MS
+    );
+}

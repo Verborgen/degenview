@@ -15,6 +15,7 @@ use super::crypto_cap::CryptoCap;
 use super::custom::Custom;
 use super::deriv::Deriv;
 use super::dexscreener::DexScreener;
+use super::eastmoney::Eastmoney;
 use super::formula::Formula;
 use super::gateio::Gate;
 use super::hyperliquid::Hyperliquid;
@@ -53,6 +54,7 @@ pub struct Venues {
     pub custom: Custom,
     pub deriv: Deriv,
     pub dexscreener: DexScreener,
+    pub eastmoney: Eastmoney,
     pub formula: Formula,
     pub gate: Gate,
     pub hyperliquid: Hyperliquid,
@@ -90,6 +92,7 @@ impl Venues {
             custom: Custom::new(context),
             deriv: Deriv::new(context),
             dexscreener: DexScreener::new(context),
+            eastmoney: Eastmoney::new(context),
             formula: Formula::new(context),
             gate: Gate::new(context),
             hyperliquid: Hyperliquid::new(context),
@@ -140,6 +143,7 @@ impl Venues {
             DataSource::Custom => &self.custom,
             DataSource::Deriv => &self.deriv,
             DataSource::DexScreener => &self.dexscreener,
+            DataSource::Eastmoney => &self.eastmoney,
             DataSource::Formula => &self.formula,
             DataSource::Gate => &self.gate,
             DataSource::Hyperliquid => &self.hyperliquid,

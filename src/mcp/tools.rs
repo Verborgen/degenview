@@ -170,6 +170,7 @@ pub enum McpSource {
     Deriv,
     Vci,
     Moex,
+    Eastmoney,
     Cryptocap,
     Formula,
     /// The user's own data. Needs the data_sources.read permission as well.
@@ -202,6 +203,7 @@ impl McpSource {
             Self::Deriv => DataSource::Deriv,
             Self::Vci => DataSource::Vci,
             Self::Moex => DataSource::Moex,
+            Self::Eastmoney => DataSource::Eastmoney,
             Self::Cryptocap => DataSource::CryptoCap,
             Self::Formula => DataSource::Formula,
             Self::Custom => DataSource::Custom,

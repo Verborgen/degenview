@@ -26,7 +26,7 @@
 //! [`Grid::Us23h`] from 21:00 (`21:00 01:00 05:00 …`). A half day's post market ends at 17:00.
 
 use super::{
-    DAY_MS, ZoneRules, bucket_start_ms as utc_bucket_start_ms, nests_in,
+    DAY_MS, SHANGHAI_ZONE, ZoneRules, bucket_start_ms as utc_bucket_start_ms, nests_in,
     next_bucket_start_ms as utc_next_bucket_start_ms,
 };
 use crate::market::session::{self, Exchanges, forex};
@@ -85,9 +85,103 @@ pub enum Grid {
     /// A CBOT grain or oilseed future: the forex trading day, whose session opens at 20:00 New
     /// York, pauses at 08:45 and 09:30 and ends at 14:20.
     Grains,
+    /// The Shanghai, Shenzhen and Beijing exchanges' sessions on the Shanghai clock: 09:30 to
+    /// 11:30 and 13:00 to 15:00, Monday to Friday (`000001.SH`, `600519.SH`, `399001.SZ`). Each
+    /// session restarts the intraday buckets at its open and cuts the last one at its close, so a
+    /// 1h bar opens 09:30, 10:30, 13:00 and 14:00, and a 2h bar 09:30 and 13:00. The lunch break
+    /// and the hours around the sessions hold none; public holidays are not modeled and count as
+    /// the weekday they fall on. Days, weeks and months are cut on the Shanghai calendar's midnight.
+    China,
     /// Around the clock on a time zone's own calendar: its midnight cuts the day. For a market
     /// that says which zone its data is kept in.
     Zoned(&'static ZoneRules),
+}
+
+/// The mainland exchanges' sessions, as offsets into their Shanghai day.
+mod china {
+    use super::{DAY_MS, HOUR_MS, MINUTE_MS, SHANGHAI_ZONE};
+
+    pub(super) const MORNING_OPEN: i64 = 9 * HOUR_MS + 30 * MINUTE_MS;
+    pub(super) const MORNING_CLOSE: i64 = 11 * HOUR_MS + 30 * MINUTE_MS;
+    pub(super) const AFTERNOON_OPEN: i64 = 13 * HOUR_MS;
+    pub(super) const AFTERNOON_CLOSE: i64 = 15 * HOUR_MS;
+    /// How long one session trades.
+    pub(super) const SESSION_MS: i64 = 2 * HOUR_MS;
+
+    fn local(t_ms: i64) -> i64 {
+        SHANGHAI_ZONE.local_ms(t_ms)
+    }
+
+    fn local_day(t_ms: i64) -> (i64, i64) {
+        let local = local(t_ms);
+        (local.div_euclid(DAY_MS), local.rem_euclid(DAY_MS))
+    }
+
+    pub(super) fn is_weekday(day: i64) -> bool {
+        // 1970-01-01 was a Thursday, which is 3 from Monday.
+        (day + 3).rem_euclid(7) < 5
+    }
+
+    /// The instant `into_day` ms after the Shanghai midnight of local day `day`.
+    pub(super) fn utc(day: i64, into_day: i64) -> i64 {
+        SHANGHAI_ZONE.utc_ms(day * DAY_MS + into_day)
+    }
+
+    /// The session that holds `t_ms`, as UTC instants `(open, close)`, when it is open.
+    fn session_at(t_ms: i64) -> Option<(i64, i64)> {
+        let (day, ms) = local_day(t_ms);
+        if !is_weekday(day) {
+            return None;
+        }
+        if (MORNING_OPEN..MORNING_CLOSE).contains(&ms) {
+            Some((utc(day, MORNING_OPEN), utc(day, MORNING_CLOSE)))
+        } else if (AFTERNOON_OPEN..AFTERNOON_CLOSE).contains(&ms) {
+            Some((utc(day, AFTERNOON_OPEN), utc(day, AFTERNOON_CLOSE)))
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn is_open(t_ms: i64) -> bool {
+        session_at(t_ms).is_some()
+    }
+
+    pub(super) fn is_trading_day_at(t_ms: i64) -> bool {
+        is_weekday(local_day(t_ms).0)
+    }
+
+    /// The first moment trading opens after `t_ms` (itself when it is the open of a session's
+    /// bucket is not asked here: callers only pass moments outside a session).
+    pub(super) fn next_open(t_ms: i64) -> i64 {
+        let (day, ms) = local_day(t_ms);
+        if is_weekday(day) {
+            if ms < MORNING_OPEN {
+                return utc(day, MORNING_OPEN);
+            }
+            if ms < AFTERNOON_OPEN {
+                return utc(day, AFTERNOON_OPEN);
+            }
+        }
+        let mut day = day + 1;
+        while !is_weekday(day) {
+            day += 1;
+        }
+        utc(day, MORNING_OPEN)
+    }
+
+    /// The intraday bucket of length `length` holding `t_ms`, as `(open, next)` UTC instants. A
+    /// moment outside a session belongs to the next session's first bucket.
+    pub(super) fn intraday_bucket(t_ms: i64, length: i64) -> (i64, i64) {
+        if let Some((open, close)) = session_at(t_ms) {
+            let start = open + (t_ms - open).div_euclid(length) * length;
+            let next = (start + length).min(close);
+            (start, next)
+        } else {
+            // Outside a session the next bucket to open is the first of the next session.
+            let open = next_open(t_ms);
+            (open, open)
+        }
+    }
 }
 
 impl Grid {
@@ -103,6 +197,12 @@ impl Grid {
                 | Self::Us24h
                 | Self::Us23h
         )
+    }
+
+    /// Whether the candles keep one of the mainland exchanges' sessions ([`Grid::China`]): two
+    /// runs of a weekday, 09:30 to 11:30 and 13:00 to 15:00 on the Shanghai clock.
+    pub fn is_china_session(self) -> bool {
+        self == Self::China
     }
 
     /// Whose days off and half days a session grid keeps.
@@ -155,6 +255,9 @@ impl Grid {
     /// How long a market on this grid trades in a week of whole sessions: five of them, or all
     /// of every day on a grid that never shuts.
     pub fn open_week_ms(self) -> i64 {
+        if self == Self::China {
+            return 5 * 2 * china::SESSION_MS;
+        }
         let day = if self.is_forex_day() {
             self.session_windows()
                 .iter()
@@ -218,16 +321,25 @@ impl Grid {
     /// The day of the session that holds `t_ms`: its New York day, except that a session which
     /// opens the evening before takes that evening into the next day.
     pub fn session_day(self, t_ms: i64) -> i64 {
+        if self == Self::China {
+            return SHANGHAI_ZONE.local_ms(t_ms).div_euclid(DAY_MS);
+        }
         session::local_day(t_ms - self.open_offset_ms().min(0))
     }
 
     /// When the session of the New York day `day` opens.
     pub fn day_open_ms(self, day: i64) -> i64 {
+        if self == Self::China {
+            return china::utc(day, china::MORNING_OPEN);
+        }
         session::local_instant(day, self.open_offset_ms())
     }
 
     /// When it shuts.
     pub fn day_close_ms(self, day: i64) -> i64 {
+        if self == Self::China {
+            return china::utc(day, china::AFTERNOON_CLOSE);
+        }
         let close = self.exchanges().close_ms(day);
         match self {
             Self::CboeFull => close + session::CBOE_LATE_MS,
@@ -248,6 +360,9 @@ impl Grid {
     /// Whether the session is open at `t_ms`. A holiday counts as a weekday for a stock, which
     /// has no candle to show for it, and not for `^VIX`, whose provider sends some.
     pub fn is_open(self, t_ms: i64) -> bool {
+        if self == Self::China {
+            return china::is_open(t_ms);
+        }
         let day = self.session_day(t_ms);
         let trades = if self == Self::CboeFull {
             session::is_trading_day(day)
@@ -263,6 +378,9 @@ impl Grid {
     /// no bar forms in a shut market. A session that opens the evening before belongs to the day it
     /// leads into, so the evening before a holiday is shut too.
     pub fn is_trading(self, t_ms: i64) -> bool {
+        if self == Self::China {
+            return china::is_open(t_ms);
+        }
         self.is_open(t_ms) && self.exchanges().is_trading_day(self.session_day(t_ms))
     }
 
@@ -285,7 +403,7 @@ impl Grid {
 
     /// Whether `timeframe` is cut on the session rather than the UTC day on this grid.
     fn anchors(self, timeframe: Timeframe) -> bool {
-        self.is_us_session() && timeframe.is_intraday()
+        (self.is_us_session() || self.is_china_session()) && timeframe.is_intraday()
     }
 
     /// Open time of the bucket of `timeframe` that contains `t_ms`.
@@ -296,6 +414,12 @@ impl Grid {
     /// intraday bucket counts from its trading day's open, and a longer one starts at the open of
     /// its first trading day.
     pub fn bucket_start_ms(self, timeframe: Timeframe, t_ms: i64) -> i64 {
+        if self == Self::China {
+            if timeframe.is_intraday() {
+                return china::intraday_bucket(t_ms, timeframe.nominal_ms()).0;
+            }
+            return SHANGHAI_ZONE.bucket(timeframe, t_ms).0;
+        }
         if let Self::Zoned(zone) = self {
             return zone.bucket(timeframe, t_ms).0;
         }
@@ -315,6 +439,12 @@ impl Grid {
     /// bucket of a session ends at the close, not a length after it opens, and on the forex grid the
     /// last intraday bucket of a trading day ends at its rollover.
     pub fn next_bucket_start_ms(self, timeframe: Timeframe, t_ms: i64) -> i64 {
+        if self == Self::China {
+            if timeframe.is_intraday() {
+                return china::intraday_bucket(t_ms, timeframe.nominal_ms()).1;
+            }
+            return SHANGHAI_ZONE.bucket(timeframe, t_ms).1;
+        }
         if let Self::Zoned(zone) = self {
             return zone.bucket(timeframe, t_ms).1;
         }
@@ -336,7 +466,8 @@ impl Grid {
     /// last trading day that holds prices (Friday 17:00 for a week).
     pub fn session_end_ms(self, timeframe: Timeframe, start_ms: i64) -> i64 {
         let next = self.next_bucket_start_ms(timeframe, start_ms);
-        if matches!(self, Self::Utc | Self::WeekdayUtc | Self::Zoned(_)) || timeframe.is_intraday()
+        if matches!(self, Self::Utc | Self::WeekdayUtc | Self::Zoned(_) | Self::China)
+            || timeframe.is_intraday()
         {
             return next;
         }
@@ -371,6 +502,9 @@ impl Grid {
                 while !self.is_traded(timeframe, next) {
                     next = self.next_bucket_start_ms(timeframe, next);
                 }
+            }
+            _ if self.is_china_session() && timeframe.is_intraday() && !self.is_open(next) => {
+                next = china::next_open(next);
             }
             _ if self.is_us_session() && !timeframe.is_intraday() => {
                 while !has_weekday(next, self.next_bucket_start_ms(timeframe, next)) {
@@ -415,6 +549,8 @@ impl Grid {
             }
             Self::CboeFull if timeframe.is_intraday() => self.is_open(t_ms),
             Self::CboeFull => timeframe > Timeframe::DAY_1 || !self.on_holiday(t_ms),
+            Self::China if timeframe.is_intraday() => china::is_open(t_ms),
+            Self::China => china::is_trading_day_at(t_ms),
             _ => !self.anchors(timeframe) || self.is_open(t_ms),
         }
     }
@@ -458,6 +594,12 @@ impl Grid {
                     ]
                     .iter()
                     .all(|span| span % base.nominal_ms() == 0)
+            }
+            // Both sessions are two hours long, so a base length that divides two hours (a minute,
+            // five, fifteen, thirty minutes or an hour) nests exactly in them.
+            Self::China => {
+                !self.anchors(base)
+                    || (base.is_intraday() && china::SESSION_MS % base.nominal_ms() == 0)
             }
             _ => {
                 // Day 0, 1 January 1970, is a full one.
@@ -551,6 +693,7 @@ impl Grid {
         match self {
             Self::Forex | Self::Globex | Self::Grains => forex::trading_day(t_ms) * DAY_MS,
             Self::Zoned(zone) => zone.local_ms(t_ms).div_euclid(DAY_MS) * DAY_MS,
+            Self::China => SHANGHAI_ZONE.local_ms(t_ms).div_euclid(DAY_MS) * DAY_MS,
             // Their evenings are already the next date in UTC, and a 24 hour day's night counts
             // for the date it leads into.
             Self::UsExtended | Self::Us24h | Self::Us23h => self.session_day(t_ms) * DAY_MS,

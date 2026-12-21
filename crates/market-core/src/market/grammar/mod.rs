@@ -22,6 +22,7 @@ mod custom;
 mod dashed;
 mod deriv;
 mod dexscreener;
+pub mod eastmoney;
 mod formula;
 mod gate;
 mod hyperliquid;
@@ -167,6 +168,7 @@ pub fn of(source: DataSource) -> &'static dyn SymbolGrammar {
         DataSource::Custom => &custom::Grammar,
         DataSource::Deriv => &deriv::Grammar,
         DataSource::DexScreener => &dexscreener::Grammar,
+        DataSource::Eastmoney => &eastmoney::Grammar,
         DataSource::Formula => &formula::Grammar,
         DataSource::Gate => &gate::Grammar,
         DataSource::Hyperliquid => &hyperliquid::Grammar,

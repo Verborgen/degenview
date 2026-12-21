@@ -448,6 +448,16 @@ fn instrument_from(token: &str, us_stocks: DataSource) -> Result<WatchlistInstru
             }
             Ok(item(source, &symbol, &symbol, &symbol))
         }
+        DataSource::Eastmoney => {
+            let symbol = source.display_symbol(&rest);
+            if !is_eastmoney_symbol(&symbol) {
+                return Err(
+                    "Eastmoney markets are written like 600519.SH, 000001.SZ or 920185.BJ"
+                        .to_owned(),
+                );
+            }
+            Ok(item(source, &symbol, &symbol, &symbol))
+        }
         DataSource::Yahoo if rest.starts_with('^') => stock_index(&rest),
         DataSource::Yahoo if rest.contains('=') => yahoo_contract(&rest),
         DataSource::Alpaca | DataSource::Yahoo => stock(source, &rest),
@@ -509,6 +519,16 @@ fn instrument_from(token: &str, us_stocks: DataSource) -> Result<WatchlistInstru
 fn formula_item(formula: &Formula) -> WatchlistInstrument {
     let (id, title) = (formula.canonical(), formula.title());
     item(DataSource::Formula, &id, &title, &title)
+}
+
+/// A market Eastmoney charts, written `NNNNNN.SH`, `NNNNNN.SZ` or `NNNNNN.BJ`.
+fn is_eastmoney_symbol(symbol: &str) -> bool {
+    let Some((code, exchange)) = symbol.split_once('.') else {
+        return false;
+    };
+    code.len() == 6
+        && code.bytes().all(|byte| byte.is_ascii_digit())
+        && matches!(exchange, "SH" | "SZ" | "BJ")
 }
 
 /// Whether `name` is shaped like a market Hyperliquid lists: a perpetual (`BTC`, `xyz:SP500`) or
@@ -808,6 +828,24 @@ mod tests {
             instruments(&parsed),
             [("MOEX", "SBER"), ("MOEX", "SBERP"), ("MOEX", "T")]
                 .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        );
+        assert_eq!(parsed.skipped.len(), 2, "{:?}", parsed.skipped);
+    }
+
+    #[test]
+    fn eastmoney_markets_are_imported_by_code_and_exchange() {
+        let parsed = parse(
+            "EASTMONEY:600519.SH\nEASTMONEY:000001\nEASTMONEY:920185.bj\nEASTMONEY:000300.SH\nEASTMONEY:60051.SH\nEASTMONEY:600519.XX",
+        );
+        assert_eq!(
+            instruments(&parsed),
+            [
+                ("EASTMONEY", "600519.SH"),
+                ("EASTMONEY", "000001.SZ"),
+                ("EASTMONEY", "920185.BJ"),
+                ("EASTMONEY", "000300.SH"),
+            ]
+            .map(|(a, b)| (a.to_owned(), b.to_owned()))
         );
         assert_eq!(parsed.skipped.len(), 2, "{:?}", parsed.skipped);
     }

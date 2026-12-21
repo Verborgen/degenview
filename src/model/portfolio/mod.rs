@@ -204,6 +204,7 @@ pub fn holdable(source: DataSource, symbol: &str) -> bool {
         && InstrumentId::new(source, symbol).market() == Market::Spot
         && source.index(symbol).is_none()
         && !source.is_vci_index(symbol)
+        && !source.is_eastmoney_index(symbol)
         && source.contract(symbol).is_none()
         && source.option(symbol).is_none()
 }
@@ -492,6 +493,14 @@ mod tests {
     #[test]
     fn a_moscow_exchange_share_is_not_an_asset_a_portfolio_holds() {
         assert!(!holdable(DataSource::Moex, "SBER"));
+    }
+
+    #[test]
+    fn a_mainland_share_is_not_an_asset_a_portfolio_holds() {
+        // The portfolio has no yuan conversion yet, and an index is a number wherever it is.
+        assert!(!holdable(DataSource::Eastmoney, "600519.SH"));
+        assert!(!holdable(DataSource::Eastmoney, "000001.SZ"));
+        assert!(!holdable(DataSource::Eastmoney, "000300.SH"));
     }
 
     /// Riyals are no `PortfolioCurrency` either: a share of the Saudi Exchange would be valued as

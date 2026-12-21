@@ -179,6 +179,7 @@ mod tests {
             DataSource::Yahoo,
             DataSource::Vci,
             DataSource::Moex,
+            DataSource::Eastmoney,
             DataSource::Oanda,
             DataSource::DexScreener,
         ] {

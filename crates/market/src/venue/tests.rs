@@ -12,8 +12,8 @@ use crate::ports::http::Pace;
 use crate::venues::Venues;
 use DataSource::{
     Alpaca, Binance, Biquote, Bitget, Bitpanda, Bitstamp, Bitvavo, Bybit, CoinGecko, CoinMarketCap,
-    Coinbase, CryptoCap, Custom, Deriv, DexScreener, Formula, Gate, Hyperliquid, Kalshi, Kraken,
-    KuCoin, Mexc, Moex, Oanda, Okx, Polymarket, Robinhood, Tiingo, Vci, Yahoo,
+    Coinbase, CryptoCap, Custom, Deriv, DexScreener, Eastmoney, Formula, Gate, Hyperliquid,
+    Kalshi, Kraken, KuCoin, Mexc, Moex, Oanda, Okx, Polymarket, Robinhood, Tiingo, Vci, Yahoo,
 };
 use degenview_market_core::exchange::{Exchange, ExchangeMarket, Market};
 use degenview_market_core::{DataSource, Listing, Timeframe};
@@ -69,6 +69,7 @@ fn a_time_range_of_candles_is_asked_of_twenty_three_venues() {
             Deriv,
             Vci,
             Moex,
+            Eastmoney,
             Formula,
             Custom
         ]
@@ -213,6 +214,7 @@ fn each_venue_carries_as_many_markets_a_request_as_its_api_takes() {
         (Deriv, Some(50)),
         (Vci, Some(500)),
         (Moex, Some(100)),
+        (Eastmoney, Some(100)),
         (CryptoCap, Some(usize::MAX)),
         (Polymarket, Some(100)),
         (Kalshi, Some(100)),

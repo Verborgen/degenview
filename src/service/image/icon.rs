@@ -284,7 +284,7 @@ fn resolve(source: DataSource, ticker: &str, base: &str) -> (Option<String>, boo
     // index has nothing behind it: its emblem is put together.
     if matches!(
         source,
-        DataSource::Vci | DataSource::Moex | DataSource::Deriv
+        DataSource::Vci | DataSource::Moex | DataSource::Eastmoney | DataSource::Deriv
     ) {
         return (None, false);
     }

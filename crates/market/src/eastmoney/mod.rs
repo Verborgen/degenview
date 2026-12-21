@@ -1,0 +1,66 @@
+//! Eastmoney (东方财富) for the Shanghai, Shenzhen and Beijing exchanges' A shares and indices,
+//! with no key. Candles come from the public kline API (`push2his.eastmoney.com`, cut on the
+//! Shanghai clock), search from the suggest service (`searchapi.eastmoney.com`), and watchlist
+//! prices from the batched list endpoint (`push2.eastmoney.com`).
+//!
+//! The venue asks the hosts as a browser on their own quote page does. Both `push2` hosts have
+//! been seen to refuse requests from networks whose DNS resolves them to an IPv6 address first
+//! (the TLS connection is reset); the HTTP transport resolves addresses itself and falls back
+//! from IPv6 to IPv4, so a network with a working IPv4 route reaches them.
+
+mod klines;
+mod quotes;
+mod search;
+#[cfg(test)]
+mod tests;
+mod wire;
+
+use super::ports::clock::Clock;
+use super::ports::context::MarketContext;
+use super::ports::http::Http;
+use super::venue::Venue;
+use super::venue::candles::Candles;
+use super::venue::info::{Caching, VenueInfo};
+use super::venue::quotes::QuoteSource;
+use super::venue::search::SymbolSearch;
+use degenview_market_core::DataSource;
+use std::sync::Arc;
+use std::time::Duration;
+
+pub struct Eastmoney {
+    http: Arc<dyn Http>,
+    clock: Arc<dyn Clock>,
+}
+
+impl Eastmoney {
+    pub fn new(context: &MarketContext) -> Self {
+        Self {
+            http: context.http.clone(),
+            clock: context.clock.clone(),
+        }
+    }
+}
+
+static INFO: VenueInfo = VenueInfo {
+    id: DataSource::Eastmoney,
+    caching: Caching::Always(Duration::ZERO),
+    pace: None,
+};
+
+impl Venue for Eastmoney {
+    fn info(&self) -> &'static VenueInfo {
+        &INFO
+    }
+
+    fn candles(&self) -> Candles<'_> {
+        Candles::Ranged(self)
+    }
+
+    fn search(&self) -> &dyn SymbolSearch {
+        self
+    }
+
+    fn quotes(&self) -> Option<&dyn QuoteSource> {
+        Some(self)
+    }
+}

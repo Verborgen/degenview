@@ -505,6 +505,7 @@ mod tests {
             (DataSource::Deriv, Some(0)),
             (DataSource::Vci, Some(0)),
             (DataSource::Moex, Some(0)),
+            (DataSource::Eastmoney, Some(0)),
             (DataSource::CryptoCap, None),
             (DataSource::Polymarket, None),
             (DataSource::Kalshi, None),

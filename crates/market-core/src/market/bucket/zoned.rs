@@ -91,6 +91,16 @@ pub static VIETNAM_ZONE: ZoneRules = ZoneRules {
     week_starts_sunday: false,
 };
 
+/// Shanghai: UTC+8 all year. China has kept UTC+8 without summer time since 1991, and the
+/// Shanghai and Shenzhen exchanges trade shares, funds and indices on this clock. Its weeks
+/// open Monday.
+pub static SHANGHAI_ZONE: ZoneRules = ZoneRules {
+    name: "Asia/Shanghai",
+    first_offset_ms: 8 * 3_600_000,
+    changes: &[],
+    week_starts_sunday: false,
+};
+
 /// Riyadh: UTC+3 all year. Saudi Arabia has kept it since 1 January 1962 and has no summer time.
 /// Its weeks open on Sunday: the Saudi Exchange trades Sunday to Thursday, and TradingView's weekly
 /// bars of `TADAWUL:2222` begin on Sunday (measured 2026-12-15: the week of the 13th holds Sunday

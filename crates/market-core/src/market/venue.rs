@@ -49,6 +49,12 @@ pub fn source_for_prefix(prefix: &str, us_stocks: DataSource) -> Option<DataSour
     if yahoo_listing::suffix_of(prefix).is_some() {
         return Some(DataSource::Yahoo);
     }
+    if matches!(
+        prefix.trim().to_ascii_uppercase().as_str(),
+        "SSE" | "SZSE" | "BSE"
+    ) {
+        return Some(DataSource::Eastmoney);
+    }
     DataSource::from_watchlist_slug(prefix.trim())
 }
 
@@ -218,6 +224,7 @@ mod tests {
             ("GATEIO", DataSource::Gate),
             ("MEXC", DataSource::Mexc),
             ("MOEX", DataSource::Moex),
+            ("EASTMONEY", DataSource::Eastmoney),
             ("BITSTAMP", DataSource::Bitstamp),
             ("BITPANDA", DataSource::Bitpanda),
             ("ROBINHOOD", DataSource::Robinhood),
@@ -288,11 +295,19 @@ mod tests {
         assert_eq!(query.prefix, "BINANCE");
         assert_eq!(query.symbol, "btcusdt", "the symbol keeps its case");
         assert_eq!(source("nYsE:ibm"), Some(DataSource::Alpaca));
+        // The mainland exchanges' own prefixes name Eastmoney.
+        assert_eq!(source("SSE:600519"), Some(DataSource::Eastmoney));
+        assert_eq!(source("szse:000001"), Some(DataSource::Eastmoney));
+        assert_eq!(source("BSE:920185"), Some(DataSource::Eastmoney));
+        assert_eq!(
+            DataSource::Eastmoney.display_symbol(&parse("SSE:600519").unwrap().symbol),
+            "600519.SH"
+        );
     }
 
     #[test]
     fn a_venue_no_provider_serves_keeps_its_prefix() {
-        for prefix in ["POLONIEX", "BITFINEX", "HKEX", "SSE", "CME", "FX"] {
+        for prefix in ["POLONIEX", "BITFINEX", "HKEX", "CME", "FX"] {
             let query = parse(&format!("{}:BTCUSDT", prefix.to_lowercase())).unwrap();
             assert_eq!(query.source, None, "{prefix}");
             assert_eq!(query.prefix, prefix);

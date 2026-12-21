@@ -24,6 +24,7 @@ mod crypto_cap;
 mod custom;
 mod deriv;
 mod dexscreener;
+mod eastmoney;
 pub mod error;
 mod formula;
 mod gateio;

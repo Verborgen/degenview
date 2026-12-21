@@ -54,6 +54,10 @@ pub enum DataSource {
     Vci,
     /// The Moscow Exchange (MOEX): shares and funds of its main board, in roubles.
     Moex,
+    /// Eastmoney (东方财富): A shares, funds and indices of the Shanghai, Shenzhen and Beijing
+    /// exchanges, in yuan. Markets are written by code and exchange (`600519.SH`, `000001.SZ`,
+    /// `920185.BJ`).
+    Eastmoney,
     /// TradingView's `CRYPTOCAP`: the whole crypto market's cap and its dominances.
     CryptoCap,
     Polymarket,
@@ -93,6 +97,7 @@ impl DataSource {
             Self::Deriv => "Deriv",
             Self::Vci => "Vietcap",
             Self::Moex => "Moscow Exchange",
+            Self::Eastmoney => "Eastmoney",
             Self::CryptoCap => "CRYPTOCAP",
             Self::Polymarket => "Polymarket",
             Self::Kalshi => "Kalshi",
@@ -129,6 +134,7 @@ impl DataSource {
             Self::Deriv => "DERIV",
             Self::Vci => "VCI",
             Self::Moex => "MOEX",
+            Self::Eastmoney => "EASTMONEY",
             Self::CryptoCap => "CRYPTOCAP",
             Self::Polymarket => "POLYMARKET",
             Self::Kalshi => "KALSHI",
@@ -139,7 +145,7 @@ impl DataSource {
     }
 
     /// Every source, in the order the pickers list them.
-    pub const ALL: [DataSource; 30] = [
+    pub const ALL: [DataSource; 31] = [
         DataSource::Binance,
         DataSource::Coinbase,
         DataSource::Okx,
@@ -164,6 +170,7 @@ impl DataSource {
         DataSource::Deriv,
         DataSource::Vci,
         DataSource::Moex,
+        DataSource::Eastmoney,
         DataSource::CryptoCap,
         DataSource::Polymarket,
         DataSource::Kalshi,
@@ -212,6 +219,7 @@ impl DataSource {
             | Self::Yahoo
             | Self::Vci
             | Self::Moex
+            | Self::Eastmoney
             | Self::Oanda
             | Self::Tiingo
             | Self::Biquote
@@ -290,7 +298,7 @@ impl DataSource {
         if self == Self::Custom {
             return custom::find(symbol).and_then(|market| market.decimals);
         }
-        if self.is_vci_index(symbol) {
+        if self.is_vci_index(symbol) || self.is_eastmoney_index(symbol) {
             return Some(2);
         }
         if let Some(market) = self.synthetic(symbol) {
@@ -417,13 +425,20 @@ impl DataSource {
         self == Self::Vci && grammar::vci::is_index(symbol)
     }
 
+    /// Whether `symbol` is one of the Shanghai, Shenzhen or Beijing exchanges' indices
+    /// (`000001.SH`, `000300.SH`, `399001.SZ`, `899050.BJ`), quoted in points rather than yuan.
+    pub fn is_eastmoney_index(self, symbol: &str) -> bool {
+        self == Self::Eastmoney && grammar::eastmoney::is_index(symbol)
+    }
+
     /// Whether `symbol` is an index: one of Yahoo's stock indices, a Vietcap index, one biquote
-    /// quotes, the CFD Oanda or Tiingo quotes on one, a synthetic index, or a crypto market-cap
-    /// index.
+    /// quotes, the CFD Oanda or Tiingo quotes on one, a synthetic index, an Eastmoney index or a
+    /// crypto market-cap index.
     pub fn is_index(self, symbol: &str) -> bool {
         self.index(symbol).is_some()
             || self == Self::Deriv
             || self.is_vci_index(symbol)
+            || self.is_eastmoney_index(symbol)
             || self.crypto_cap(symbol).is_some()
             || self.biquote_class(symbol) == Some(biquote::Class::Index)
             || self.is_index_cfd(symbol)
@@ -490,6 +505,7 @@ impl DataSource {
                 | Self::Yahoo
                 | Self::Vci
                 | Self::Moex
+                | Self::Eastmoney
                 | Self::Oanda
                 | Self::Biquote
                 | Self::Formula
@@ -504,12 +520,15 @@ impl DataSource {
         matches!(self, Self::Alpaca | Self::Yahoo)
     }
 
-    /// Whether this source lists shares (Alpaca, Yahoo, Vietcap and the Moscow Exchange): what has a company behind
-    /// it, wherever it trades. Unlike [`Self::trades_us_session`], which also carries the US
-    /// session's meaning (options, extended hours, the US listings book), this carries only
-    /// the kind of market.
+    /// Whether this source lists shares (Alpaca, Yahoo, Vietcap, the Moscow Exchange and
+    /// Eastmoney): what has a company behind it, wherever it trades. Unlike
+    /// [`Self::trades_us_session`], which also carries the US session's meaning (options,
+    /// extended hours, the US listings book), this carries only the kind of market.
     pub fn lists_stocks(self) -> bool {
-        matches!(self, Self::Alpaca | Self::Yahoo | Self::Vci | Self::Moex)
+        matches!(
+            self,
+            Self::Alpaca | Self::Yahoo | Self::Vci | Self::Moex | Self::Eastmoney
+        )
     }
 
     /// Whether `symbol` is a share or fund listing: what has a company behind it, a logo,
@@ -544,6 +563,7 @@ impl DataSource {
         if self.index(symbol).is_some()
             || self == Self::Deriv
             || self.is_vci_index(symbol)
+            || self.is_eastmoney_index(symbol)
             || self.crypto_cap(symbol).is_some()
             || class == Some(biquote::Class::Index)
         {
@@ -646,6 +666,7 @@ impl DataSource {
             | Self::Yahoo
             | Self::Vci
             | Self::Moex
+            | Self::Eastmoney
             | Self::Oanda
             | Self::Tiingo
             | Self::Biquote
@@ -731,6 +752,9 @@ impl DataSource {
         if self == Self::Moex {
             return "RUB".to_owned();
         }
+        if self == Self::Eastmoney {
+            return "CNY".to_owned();
+        }
         self.quote_asset(symbol).unwrap_or_else(|| "USD".to_owned())
     }
 
@@ -747,6 +771,7 @@ impl DataSource {
         (self.index(symbol).is_none()
             && self != Self::Deriv
             && !self.is_vci_index(symbol)
+            && !self.is_eastmoney_index(symbol)
             && self != Self::Formula
             && self.biquote_class(symbol) != Some(biquote::Class::Index)
             && !percent)
@@ -1199,7 +1224,8 @@ mod tests {
                 DataSource::Alpaca,
                 DataSource::Yahoo,
                 DataSource::Vci,
-                DataSource::Moex
+                DataSource::Moex,
+                DataSource::Eastmoney
             ]
         );
         // Their markets share the US session, which is what makes a source a stock's.

@@ -379,6 +379,22 @@ const MOEX: [Timeframe; 7] = [
     Timeframe::MONTH_3,
 ];
 
+/// Eastmoney's `klt` periods that are charted themselves: a minute, five, fifteen, thirty and
+/// sixty minutes, and a day (`101`). Its weekly (`102`) and monthly (`103`) bars end on the
+/// period's last trading day rather than opening on its first, so weeks, months, quarters and
+/// years fold from days. Intraday bars are stamped at the bar's end on the Shanghai clock
+/// (09:31 for the first minute, 11:30 for the last of the morning, 15:00 for the close); the
+/// venue subtracts the bar's length to place its open. Bars are cut on [`Grid::Zoned`] with
+/// [`crate::market::bucket::SHANGHAI_ZONE`].
+const EASTMONEY: [Timeframe; 6] = [
+    minutes(1),
+    minutes(5),
+    minutes(15),
+    minutes(30),
+    hours(1),
+    Timeframe::DAY_1,
+];
+
 /// Oanda's granularities: S5, S10, S15, S30, M1, M2, M4, M5, M10, M15, M30, H1, H2, H4, H6, H8,
 /// H12, D and W. Every request asks Oanda for UTC alignment (`alignmentTimezone=UTC`,
 /// `dailyAlignment=0`, `weeklyAlignment=Monday`), so these bars open on the UTC grid like every
@@ -465,6 +481,7 @@ impl DataSource {
             Self::Yahoo => &YAHOO,
             Self::Vci => &VCI,
             Self::Moex => &MOEX,
+            Self::Eastmoney => &EASTMONEY,
             Self::Oanda => &OANDA,
             Self::Tiingo => &TIINGO,
             Self::Biquote => &BIQUOTE,
@@ -645,6 +662,7 @@ impl DataSource {
             }
             Self::Vci => Some(&schedule::VIETNAM),
             Self::Moex => Some(&schedule::MOEX),
+            Self::Eastmoney => Some(&schedule::SHANGHAI),
             _ => None,
         }
     }
@@ -744,6 +762,7 @@ impl DataSource {
             | Self::Biquote
             | Self::Deriv
             | Self::Vci
+            | Self::Eastmoney
             | Self::CryptoCap
             | Self::Polymarket
             | Self::Kalshi
@@ -764,6 +783,7 @@ impl DataSource {
             Self::Alpaca | Self::Yahoo => Grid::UsEquities,
             Self::Vci => Grid::Zoned(&crate::market::bucket::VIETNAM_ZONE),
             Self::Moex => Grid::Zoned(&crate::market::bucket::MOSCOW_ZONE),
+            Self::Eastmoney => Grid::China,
             Self::Tiingo => Grid::Forex,
             _ => Grid::Utc,
         }
@@ -916,7 +936,7 @@ impl DataSource {
             return contract.trades_at(t_ms);
         }
         let grid = self.session_grid(symbol, session);
-        !grid.is_us_session() || grid.is_trading(t_ms)
+        !(grid.is_us_session() || grid.is_china_session()) || grid.is_trading(t_ms)
     }
 
     /// Where trading stops in the bar of `timeframe` that the market `symbol` names opens at
@@ -936,7 +956,7 @@ impl DataSource {
             return contract.bar_end_ms(opened_ms, next_ms);
         }
         let grid = self.session_grid(symbol, session);
-        if grid.is_us_session() {
+        if grid.is_us_session() || grid.is_china_session() {
             grid.session_end_ms(timeframe, opened_ms)
         } else {
             next_ms
@@ -978,6 +998,7 @@ impl DataSource {
             | Self::Yahoo
             | Self::Vci
             | Self::Moex
+            | Self::Eastmoney
             | Self::Oanda
             | Self::Tiingo
             | Self::Biquote
