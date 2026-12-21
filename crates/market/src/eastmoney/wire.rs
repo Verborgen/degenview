@@ -26,7 +26,7 @@ pub(super) const SEARCH_TOKEN: &str = "D43BF722C8E33BDC906FB84D85E326E8";
 pub(super) const QUOTE_FIELDS: &str =
     "f1,f2,f3,f4,f5,f6,f12,f13,f14,f15,f16,f17,f18,f59,f124";
 
-const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+pub(super) const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 
 /// The headers both quote hosts and the search service are asked with. Eastmoney's endpoints
 /// answer the public internet without them, but its quote page sets them and its WAF is less

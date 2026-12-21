@@ -12,6 +12,7 @@
 //! Weeks and months are not asked from the API (`102`/`103` stamp the period's last trading day
 //! rather than its open), so they fold from days on the venue's grid.
 
+use super::fallback;
 use super::wire::{KLINE_URL, day_key, get, local_day, parse_klines, secid};
 use super::Eastmoney;
 use crate::candles::normalize;
@@ -108,7 +109,20 @@ impl KlineEndpoint for Klines<'_> {
         let url = format!(
             "{KLINE_URL}?secid={secid}&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56&klt={klt}&fqt=0&beg={beg}&end={end}&lmt={lmt}"
         );
-        let body = get(self.http, &url)?;
+        let body = match get(self.http, &url) {
+            Ok(body) => body,
+            Err(error) if matches!(error.kind, ErrorKind::Transport(_)) => {
+                if fallback::supports(id, base) {
+                    if let Ok(candles) =
+                        fallback::fetch(self.http, id, base, limit, before)
+                    {
+                        return Ok(candles);
+                    }
+                }
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
         let mut candles = normalize(parse_klines(&body, base)?);
         if let Some(before) = before {
             candles.retain(|candle| candle.open_time < before);

@@ -555,3 +555,60 @@ fn the_capability_lists_name_eastmoney_as_expected() {
     let source = degenview_market_core::market::venue::parse("EASTMONEY:600519", DataSource::Alpaca);
     assert_eq!(source.map(|place| place.source), Some(Some(DataSource::Eastmoney)));
 }
+
+const TENCENT_DAILY: &str = r#"{"code":0,"data":{"sz300133":{"day":[
+    ["2026-12-18","7.720","7.510","7.790","7.480","586539.000"],
+    ["2026-12-21","7.520","7.970","8.060","7.500","1149750.000"]
+]}}}"#;
+
+const TENCENT_FIVE_MINUTES: &str = r#"{"code":0,"data":{"sz300133":{"m5":[
+    ["202612211455","7.94","7.96","7.96","7.94","25420.00",{},"15.28"],
+    ["202612211500","7.96","7.97","7.97","7.96","26837.00",{},"16.13"]
+]}}}"#;
+
+#[test]
+fn when_eastmoney_kline_is_down_daily_candles_fall_back_to_tencent() {
+    let rig = Rig::new();
+    rig.http.fail(
+        "push2his.eastmoney.com",
+        crate::ports::http::Error::Status(503),
+    );
+    rig.http.on("ifzq.gtimg.cn", TENCENT_DAILY);
+    let symbol = VenueSymbol::new(DataSource::Eastmoney, "300133.SZ");
+    let bars = venue(&rig)
+        .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::DAY_1, 2))
+        .expect("fallback candles");
+    assert_eq!(bars.len(), 2);
+    assert_eq!(bars[1].open_time, shanghai_midnight(2026, 12, 21));
+    assert_eq!(bars[1].open, 7.52);
+    assert_eq!(bars[1].close, 7.97);
+    assert_eq!(bars[1].volume, 114_975_000.0, "lots of 100 shares");
+    let urls = rig.http.urls();
+    assert!(urls[0].contains("push2his.eastmoney.com"), "{urls:?}");
+    assert!(urls[1].starts_with("https://ifzq.gtimg.cn/"), "{urls:?}");
+    assert!(urls[1].contains("param=sz300133,day"), "{urls:?}");
+}
+
+#[test]
+fn when_eastmoney_kline_is_down_intraday_candles_fall_back_to_tencent() {
+    let rig = Rig::new();
+    rig.http.fail(
+        "push2his.eastmoney.com",
+        crate::ports::http::Error::Status(503),
+    );
+    rig.http.on("ifzq.gtimg.cn", TENCENT_FIVE_MINUTES);
+    let symbol = VenueSymbol::new(DataSource::Eastmoney, "300133.SZ");
+    let bars = venue(&rig)
+        .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::MINUTE_5, 2))
+        .expect("fallback intraday candles");
+    assert_eq!(bars.len(), 2);
+    let open = shanghai_midnight(2026, 12, 21) + 14 * HOUR_MS + 50 * MINUTE_MS;
+    assert_eq!(bars[0].open_time, open, "14:55 row becomes the 14:50–14:55 bar");
+    assert_eq!(bars[1].close, 7.97);
+    assert_eq!(bars[1].volume, 2_683_700.0, "lots of 100 shares");
+    assert!(
+        rig.http.urls()[1].contains("param=sz300133,m5"),
+        "{:?}",
+        rig.http.urls()
+    );
+}

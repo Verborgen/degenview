@@ -1,13 +1,17 @@
 //! Eastmoney (东方财富) for the Shanghai, Shenzhen and Beijing exchanges' A shares and indices,
 //! with no key. Candles come from the public kline API (`push2his.eastmoney.com`, cut on the
 //! Shanghai clock), search from the suggest service (`searchapi.eastmoney.com`), and watchlist
-//! prices from the batched list endpoint (`push2.eastmoney.com`).
+//! prices from the batched list endpoint (`push2.eastmoney.com`). When the kline endpoint is
+//! unavailable (HTTP 5xx or a dropped connection), candles fall back to Tencent's public kline
+//! service (unadjusted bars, same Shanghai timestamps) so the chart keeps working during an
+//! Eastmoney outage.
 //!
 //! The venue asks the hosts as a browser on their own quote page does. Both `push2` hosts have
 //! been seen to refuse requests from networks whose DNS resolves them to an IPv6 address first
 //! (the TLS connection is reset); the HTTP transport resolves addresses itself and falls back
 //! from IPv6 to IPv4, so a network with a working IPv4 route reaches them.
 
+mod fallback;
 mod klines;
 mod quotes;
 mod search;
