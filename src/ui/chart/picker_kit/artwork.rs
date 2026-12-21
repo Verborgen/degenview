@@ -15,6 +15,9 @@ pub(in crate::ui) fn ticker_icon(
     source: DataSource,
     market: &str,
 ) {
+    if crate::service::image::icon::hides_artwork(source) {
+        return;
+    }
     let lookup = supports_ticker_icon_lookup(source);
     if lookup && kit::cached_logo(ui, rect, source, market, Some(symbol), Color32::WHITE) {
         return;

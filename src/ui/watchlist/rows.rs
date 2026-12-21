@@ -779,6 +779,9 @@ pub(super) fn paint_logo(
     item: &WatchlistInstrument,
     alpha: f32,
 ) {
+    if crate::service::image::icon::hides_artwork(item.instrument.source) {
+        return;
+    }
     if let Some(card) = &item.card {
         let painter = painter.clone();
         crate::ui::portfolio::cards::paint_badge(&painter, logo, card.kind);

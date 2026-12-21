@@ -483,6 +483,7 @@ impl ChartCard {
                 }
             }
             NavAction::Reset => self.reset_view(),
+            NavAction::AutoScale => self.reset_price_scale(),
             NavAction::ScrollToLatest => self.scroll_to_latest(),
         }
         self.viewport.horizontal.clamp(axis);

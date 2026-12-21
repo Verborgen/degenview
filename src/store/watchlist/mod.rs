@@ -449,6 +449,63 @@ impl WatchlistStore {
         answers
     }
 
+    /// Replaces a named synced list (creating it on the first sync) with `sections`, each one a
+    /// titled board followed by its stocks. Favorites are never reused, so a sync cannot overwrite
+    /// the built-in list. Existing display settings (columns, sorting) are kept.
+    pub fn import_synced(
+        &mut self,
+        name: &str,
+        sections: Vec<(String, Vec<WatchlistInstrument>)>,
+    ) -> Result<usize, WatchlistError> {
+        if self.load_failed {
+            return Err(WatchlistError::PersistenceUnavailable);
+        }
+        let existing = self
+            .lists
+            .iter()
+            .position(|list| !list.is_favorites && list.name == name);
+        let mut candidate = match existing {
+            Some(index) => {
+                let mut list = self.lists[index].clone();
+                list.entries.clear();
+                list
+            }
+            None => Watchlist::new(name),
+        };
+        let mut count = 0usize;
+        for (title, items) in sections {
+            if items.is_empty() {
+                continue;
+            }
+            let section = candidate.add_section(&title, None)?;
+            for item in items {
+                candidate.add(item, Some(section.id))?;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return Ok(0);
+        }
+        candidate.touch();
+        if let Some(index) = existing {
+            let previous = std::mem::replace(&mut self.lists[index], candidate);
+            if self.persist() {
+                Ok(count)
+            } else {
+                self.lists[index] = previous;
+                Err(WatchlistError::SaveFailed)
+            }
+        } else {
+            let id = self.append(candidate)?;
+            if self.persist() {
+                Ok(count)
+            } else {
+                self.lists.retain(|list| list.id != id);
+                Err(WatchlistError::SaveFailed)
+            }
+        }
+    }
+
     /// Adds one new list and saves it.
     fn insert(&mut self, list: Watchlist) -> Result<EntryId, WatchlistError> {
         let id = self.append(list)?;

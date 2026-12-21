@@ -124,7 +124,7 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 egui_extras = { version = "0.37.0", features = ["file", "image", "svg", "gif", "webp"] }
 # egui_extras builds `image` without JPEG; CoinGecko serves many coin icons as .jpg. PNG is how
 # chart snapshots are saved and uploaded.
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "ico"] }
 # Oversize sync payloads (a long paper-trading history) are deflated to fit one CloudKit record.
 # Already in the tree through the image crates.
 flate2 = "1"
@@ -134,6 +134,8 @@ ruzstd = "0.9.1"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10.9"
+# Windows browser cookie decryption for sign-in backed watchlist sync (AES-256-GCM).
+ring = "0.17.14"
 thiserror.workspace = true
 # Interface languages (`i18n`, docs/localization.md): gettext `.po` catalogs (a parser that follows gettext's grammar), the languages the
 # system is set to, CLDR locale fallback, and dates and lists written the way a language writes them. ICU4X

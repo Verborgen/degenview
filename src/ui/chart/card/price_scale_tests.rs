@@ -472,7 +472,7 @@ fn a_click_on_a_menu_row_with_a_tool_armed_picks_the_row_and_draws_nothing() {
     let mut live = Live::new(crate::model::Tool::TrendLine);
     live.open_menu();
     live.spent();
-    let percent = live.row(1);
+    let percent = live.row(2);
     live.click(percent);
     assert_eq!(
         live.card.take_scale_request(),
@@ -521,6 +521,7 @@ fn the_keys_belong_to_the_open_menu_and_reach_nothing_behind_it() {
     // The arrows and Enter pick a row, and are not left for anything else either.
     live.open_menu();
     live.spent();
+    live.press(egui::Key::ArrowDown);
     live.press(egui::Key::ArrowDown);
     live.press(egui::Key::ArrowDown);
     live.press(egui::Key::Enter);

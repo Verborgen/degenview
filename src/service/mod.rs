@@ -30,6 +30,7 @@ pub mod taker_flow;
 pub mod tradingview;
 pub mod update;
 pub mod watchlist_quotes;
+pub mod watchlist_sync;
 pub mod webhook;
 pub(in crate::service) mod wiring;
 pub mod work_queue;

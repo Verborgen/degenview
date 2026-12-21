@@ -24,6 +24,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ScalePick {
     Mode(PriceScaleMode),
+    /// Fit prices to the screen automatically, or keep the current price range fixed.
+    ToggleAutoScale,
     /// Flip the scale so prices grow downward, or flip it back.
     ToggleInverted,
 }

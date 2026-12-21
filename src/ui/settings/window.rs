@@ -191,6 +191,8 @@ pub enum SettingsAction {
     UpdateNotifications(AlertNotificationSettings),
     /// The paper-trading card on the Notifications page changed.
     SetPaperPrefs(crate::model::paper::prefs::PaperPrefs),
+    /// A browser sign-in pulled the Eastmoney account's watchlist.
+    ImportSyncedWatchlist(crate::service::watchlist_sync::EastmoneySync),
     RetryRegistration,
     OpenLoginItems,
     OpenNotificationSettings,
@@ -602,6 +604,9 @@ pub fn show(
                         input.trading_hub,
                     ) {
                         actions.push(SettingsAction::SetPaperPrefs(prefs));
+                    }
+                    if let Some(sync) = state.brokers.take_sync_import() {
+                        actions.push(SettingsAction::ImportSyncedWatchlist(sync));
                     }
                 },
             );

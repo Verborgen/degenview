@@ -31,6 +31,9 @@ pub fn asset_icon(ui: &mut egui::Ui, asset: &PortfolioAsset, size: f32) {
 /// asset's own market id (a CoinGecko coin id, a DEX pair address, a Binance pair) with its
 /// ticker as the base symbol, like Swift's `iconURL(ticker: marketSymbol, baseSymbol:)`.
 pub fn paint_asset_icon(ui: &egui::Ui, rect: egui::Rect, asset: &PortfolioAsset) {
+    if crate::service::image::icon::hides_artwork(asset.source) {
+        return;
+    }
     let ticker = asset.display_ticker();
     let looked_up =
         !asset.source.is_prediction_market() && asset.source != DataSource::CoinMarketCap;

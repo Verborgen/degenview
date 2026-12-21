@@ -15,7 +15,7 @@ use eframe::egui::{
 };
 
 /// The rows of the menu: the modes, then the switch that turns the scale over.
-const ROWS: usize = PriceScaleMode::ALL.len() + 1;
+const ROWS: usize = PriceScaleMode::ALL.len() + 2;
 
 const BUTTON: f32 = 20.0;
 /// Space kept between the button and the axes' lines.
@@ -67,6 +67,8 @@ fn button_rect(cell: Rect) -> Rect {
 pub struct ScaleButton {
     /// The mode chosen for the chart.
     pub mode: PriceScaleMode,
+    /// Whether prices are fitted to the screen rather than pinned to a dragged range.
+    pub auto_scale: bool,
     /// Whether prices grow downward on the chart.
     pub inverted: bool,
     /// Whether the frame is drawn on a logarithmic map. A chosen Logarithmic that is not could
@@ -136,11 +138,13 @@ pub fn show(ui: &mut Ui, id: Id, cell: Rect, state: &ScaleButton) -> Option<Scal
             .map(|mode| shortcut::scale_mode(mode).map(|shortcut| shortcut.label()))
             .collect();
         let invert_hint = shortcut::SCALE_INVERT.label();
-        let mut rows: Vec<(&str, Option<&str>)> = PriceScaleMode::ALL
-            .into_iter()
-            .zip(&hints)
-            .map(|(mode, hint)| (mode.label(), hint.as_deref()))
-            .collect();
+        let mut rows: Vec<(&str, Option<&str>)> = vec![(tr!("Auto (fits data to screen)"), None)];
+        rows.extend(
+            PriceScaleMode::ALL
+                .into_iter()
+                .zip(&hints)
+                .map(|(mode, hint)| (mode.label(), hint.as_deref())),
+        );
         rows.push((tr!("Invert scale"), Some(&invert_hint)));
         let width = kit::menu_width_for_rows(ui, &rows, 0.0);
         kit::menu_popup(&response)
@@ -175,26 +179,43 @@ fn menu(ui: &mut Ui, focus_id: Id, state: &ScaleButton, width: f32) -> Option<Sc
     let pointer_moved = ui.input(|input| input.pointer.delta() != Vec2::ZERO);
 
     let mut picked = None;
+    let auto_scale = 0;
+    let auto_row = kit::menu_row(
+        ui,
+        kit::MenuRow {
+            checked: state.auto_scale,
+            focused: focus == Some(auto_scale),
+            ..kit::MenuRow::new(tr!("Auto (fits data to screen)"))
+        },
+    );
+    if auto_row.hovered() && pointer_moved {
+        focus = Some(auto_scale);
+    }
+    if auto_row.clicked() || (confirm && focus == Some(auto_scale)) {
+        picked = Some(ScalePick::ToggleAutoScale);
+        ui.close();
+    }
     for (index, mode) in PriceScaleMode::ALL.into_iter().enumerate() {
+        let row_index = index + 1;
         let label = shortcut::scale_mode(mode).map(|shortcut| shortcut.label());
         let row = kit::menu_row(
             ui,
             kit::MenuRow {
                 checked: state.mode == mode,
                 shortcut: label.as_deref(),
-                focused: focus == Some(index),
+                focused: focus == Some(row_index),
                 ..kit::MenuRow::new(mode.label())
             },
         );
         if row.hovered() && pointer_moved {
-            focus = Some(index);
+            focus = Some(row_index);
         }
         let row = if mode.is_logarithmic() && state.waiting_for_prices() {
             row.on_hover_text(tr!("Needs prices above zero; drawn linear until then."))
         } else {
             row
         };
-        if row.clicked() || (confirm && focus == Some(index)) {
+        if row.clicked() || (confirm && focus == Some(row_index)) {
             picked = Some(ScalePick::Mode(mode));
             ui.close();
         }
@@ -263,19 +284,20 @@ mod tests {
 
     #[test]
     fn the_keyboard_highlight_wraps_both_ways() {
-        assert_eq!(step(Some(0), 4, false, true), 3);
-        assert_eq!(step(Some(3), 4, true, false), 0);
-        assert_eq!(step(Some(1), 4, true, false), 2);
+        assert_eq!(step(Some(0), 6, false, true), 5);
+        assert_eq!(step(Some(5), 6, true, false), 0);
+        assert_eq!(step(Some(1), 6, true, false), 2);
         // With nothing highlighted yet, Down starts at the top and Up at the bottom.
-        assert_eq!(step(None, 4, true, false), 0);
-        assert_eq!(step(None, 4, false, true), 3);
-        assert_eq!(ROWS, 5, "four modes and the switch");
+        assert_eq!(step(None, 6, true, false), 0);
+        assert_eq!(step(None, 6, false, true), 5);
+        assert_eq!(ROWS, 6, "autoscale, four modes and the invert switch");
     }
 
     #[test]
     fn a_logarithmic_choice_that_cannot_be_drawn_says_so() {
         let ok = ScaleButton {
             mode: PriceScaleMode::Logarithmic,
+            auto_scale: false,
             inverted: false,
             logarithmic_drawn: true,
         };
@@ -290,6 +312,7 @@ mod tests {
         // Only a logarithm can wait for prices.
         let percent = ScaleButton {
             mode: PriceScaleMode::Percent,
+            auto_scale: false,
             inverted: false,
             logarithmic_drawn: false,
         };
@@ -367,6 +390,7 @@ mod tests {
     fn a_click_opens_the_menu_and_the_keys_pick_a_row() {
         let state = ScaleButton {
             mode: PriceScaleMode::Regular,
+            auto_scale: false,
             inverted: false,
             logarithmic_drawn: false,
         };
@@ -375,11 +399,11 @@ mod tests {
         frames.click(button_center(), &state);
         assert!(frames.menu_open(), "a click on the button opens the menu");
 
-        // Nothing is highlighted until a key says so, so Enter alone picks nothing; then three
-        // steps down from the top is Indexed to 100.
+        // Nothing is highlighted until a key says so, so Enter alone picks nothing; then four
+        // steps down from the top lands on Indexed to 100 (after Auto, Regular and Percent).
         assert_eq!(frames.key(Key::Enter, &state), None);
         assert!(frames.menu_open());
-        for _ in 0..3 {
+        for _ in 0..4 {
             assert_eq!(frames.key(Key::ArrowDown, &state), None);
         }
         assert_eq!(
@@ -391,9 +415,27 @@ mod tests {
     }
 
     #[test]
+    fn the_first_row_toggles_price_autoscale() {
+        let state = ScaleButton {
+            mode: PriceScaleMode::Regular,
+            auto_scale: true,
+            inverted: false,
+            logarithmic_drawn: false,
+        };
+        let mut frames = Frames::new();
+        frames.click(button_center(), &state);
+        assert_eq!(frames.key(Key::ArrowDown, &state), None);
+        assert_eq!(
+            frames.key(Key::Enter, &state),
+            Some(ScalePick::ToggleAutoScale)
+        );
+    }
+
+    #[test]
     fn the_last_row_turns_the_scale_over_and_shows_whether_it_is() {
         let state = ScaleButton {
             mode: PriceScaleMode::Regular,
+            auto_scale: false,
             inverted: true,
             logarithmic_drawn: false,
         };
@@ -411,6 +453,7 @@ mod tests {
     fn escape_closes_the_menu_without_choosing() {
         let state = ScaleButton {
             mode: PriceScaleMode::Percent,
+            auto_scale: false,
             inverted: false,
             logarithmic_drawn: true,
         };
@@ -426,6 +469,7 @@ mod tests {
     fn a_click_outside_closes_the_menu() {
         let state = ScaleButton {
             mode: PriceScaleMode::Regular,
+            auto_scale: false,
             inverted: false,
             logarithmic_drawn: true,
         };

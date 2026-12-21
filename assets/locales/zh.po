@@ -24307,7 +24307,7 @@ msgid "Invert scale"
 msgstr "反转刻度"
 
 msgid "Auto (fits data to screen)"
-msgstr "自动（数据适应屏幕）"
+msgstr "自动（调整数据适于屏幕）"
 
 msgid "Scale price chart only"
 msgstr "仅缩放价格图表"
@@ -26730,3 +26730,42 @@ msgstr "在网页浏览器中登录 Bitpanda，在账户设置中打开 API 密�
 
 msgid "Switch to the Fusion tab. A key made for the Bitpanda Public API does not work here."
 msgstr "切换到 Fusion 标签页。Bitpanda Public API 的密钥在这里无法使用。"
+
+msgid "Watchlist sync"
+msgstr "自选股同步"
+
+msgid "Sign in & sync"
+msgstr "登录并同步"
+
+msgid "Waiting for sign-in…"
+msgstr "等待登录…"
+
+msgid "Opens the Eastmoney sign-in page in a browser window. After you sign in, close the window and your account watchlist is imported automatically into 东方财富自选, grouped by industry board."
+msgstr "会打开东方财富登录页面。登录后关闭浏览器窗口，软件会自动把账号里的自选股按行业板块分类导入到「东方财富自选」分组。"
+
+msgid "Sign in in the browser window, then close it. Sync continues automatically."
+msgstr "请在浏览器窗口中完成登录，然后关闭窗口，同步会自动完成。"
+
+msgid "Synced {count} stocks from Eastmoney as {sections} industry boards in 东方财富自选"
+msgstr "已从东方财富同步 {count} 只股票，按 {sections} 个板块分类到「东方财富自选」"
+
+msgid "Microsoft Edge was not found on this PC, so the Eastmoney sign-in window could not open."
+msgstr "本机没有找到 Microsoft Edge，无法打开东方财富登录窗口。"
+
+msgid "The sign-in browser did not open: {error}"
+msgstr "登录浏览器未能打开：{error}"
+
+msgid "No Eastmoney login was detected. Sign in in the browser window and try again."
+msgstr "没有检测到东方财富登录状态。请在浏览器窗口中完成登录后再试。"
+
+msgid "Could not read the browser login: {error}"
+msgstr "无法读取浏览器登录状态：{error}"
+
+msgid "Could not reach Eastmoney: {error}"
+msgstr "无法连接东方财富：{error}"
+
+msgid "Eastmoney returned an unexpected answer: {error}"
+msgstr "东方财富返回了无法识别的数据：{error}"
+
+msgid "The Eastmoney account has no stocks in its watchlist."
+msgstr "东方财富账号的自选股是空的。"

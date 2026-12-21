@@ -24,6 +24,7 @@ use crate::model::tab::windows::WindowId;
 use crate::native_bridge;
 use crate::service::alert::background_service::BackgroundAlertService;
 use crate::service::watchlist_quotes::WatchlistQuoteBook;
+use crate::store::watchlist::WatchlistStore;
 use crate::ui::alert::banner::SharedAlertBanner;
 use crate::ui::icons::Icon;
 use crate::ui::kit;
@@ -94,6 +95,8 @@ pub(super) struct WindowEnv {
     pub(super) alert_banner: SharedAlertBanner,
     /// The shared quotes the tab strip reads its prices from.
     pub(super) quote_book: WatchlistQuoteBook,
+    /// The one watchlist store shared by every tab and Settings.
+    pub(super) watchlist: Arc<Mutex<WatchlistStore>>,
 }
 
 /// One window: the tab strip, then the tab showing.
@@ -441,6 +444,7 @@ impl DegenViewApp {
             doji: self.mcp.doji().clone(),
             alert_banner: self.alerts.banner().clone(),
             quote_book: self.quote_book.clone(),
+            watchlist: Arc::clone(&self.watchlist),
         };
         for (window, placement) in self.tabs.windows().snapshot() {
             let (title, is_scripts) = env
@@ -537,6 +541,7 @@ impl DegenViewApp {
         let mcp_questions = self.mcp.questions().clone();
         let doji = self.mcp.doji().clone();
         let trading_hub = Arc::clone(&self.trading_hub);
+        let watchlist = Arc::clone(&self.watchlist);
         let builder = crate::ui::window::chrome::branded(
             egui::ViewportBuilder::default()
                 .with_title(tr!("Settings"))
@@ -677,6 +682,29 @@ impl DegenViewApp {
                             // The surface is applied in the root's `logic`, which Settings'
                             // own repaint does not run.
                             ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                        }
+                        SettingsHostAction::ImportSyncedWatchlist(sync) => {
+                            // This frame holds the main store; the watchlist store saves through
+                            // that same store, so import on a worker after the frame lets go.
+                            let watchlist = Arc::clone(&watchlist);
+                            let ctx = ui.ctx().clone();
+                            std::thread::spawn(move || {
+                                if let Ok(mut watchlist) = watchlist.lock() {
+                                    let sections = sync
+                                        .sections
+                                        .into_iter()
+                                        .map(|section| (section.name, section.items))
+                                        .collect();
+                                    let _ = watchlist.import_synced(
+                                        crate::service::watchlist_sync::EASTMONEY_LIST_NAME,
+                                        sections,
+                                    );
+                                }
+                                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                                ctx.request_repaint_of(settings_viewport_id());
+                            });
+                            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                            ui.ctx().request_repaint();
                         }
                         SettingsHostAction::OpenLoginItems => {
                             BackgroundAlertService::open_login_items();

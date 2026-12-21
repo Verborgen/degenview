@@ -88,9 +88,12 @@ impl FollowingAgent {
     pub fn get_for(&self, url: &str) -> ureq::Agent {
         current::refresh_if_stale();
         let snapshot = current::snapshot();
-        let direct = snapshot.proxy.as_ref().is_some_and(|resolved| {
-            current::host_of(url).is_some_and(|host| resolved.skips(&host))
-        });
+        // Eastmoney's domestic hosts answer over IPv4 directly, while some local proxies break
+        // their TLS connection; always ask them direct, even when a system proxy (PAC) is on.
+        let direct = super::http::is_eastmoney_host(url)
+            || snapshot.proxy.as_ref().is_some_and(|resolved| {
+                current::host_of(url).is_some_and(|host| resolved.skips(&host))
+            });
         let mut cached = lock(&self.cached);
         if cached
             .as_ref()

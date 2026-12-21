@@ -14,6 +14,9 @@ use eframe::egui::{self, Color32, CornerRadius, FontId, Painter, Rect, Ui, Vec2}
 /// `market` is the provider's id, which says what the market is; `label` is what it is written
 /// as, whose base asset names the coin or company (a CoinGecko id or a DEX pair names neither).
 pub fn ticker_icon(ui: &Ui, rect: Rect, market: &str, label: &str, source: DataSource) {
+    if icon::hides_artwork(source) {
+        return;
+    }
     if source == DataSource::CoinMarketCap {
         // Its charts are indices, not assets: the CoinMarketCap mark stands in for a coin logo.
         source_logo::paint(ui, source, rect);
@@ -83,6 +86,9 @@ pub fn chart_icon_with_label(
     source: DataSource,
     shows_source: bool,
 ) {
+    if icon::hides_artwork(source) {
+        return;
+    }
     if source == DataSource::CoinMarketCap {
         source_logo::paint(ui, source, rect);
         return;

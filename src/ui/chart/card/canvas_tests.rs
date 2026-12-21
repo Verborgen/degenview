@@ -1892,6 +1892,24 @@ fn navigation_buttons_drive_the_one_viewport() {
 }
 
 #[test]
+fn auto_scale_fits_prices_without_moving_the_time_window() {
+    let mut card = ChartCard::default();
+    card.viewport.horizontal.visible = 60;
+    card.viewport.horizontal.right_offset = 12.5;
+    card.viewport.vertical.zoom = 3.0;
+    card.viewport.vertical.manual = Some(PriceRange::new(10.0, 20.0));
+    card.apply_navigation(NavAction::AutoScale, 500);
+    assert_eq!(
+        (
+            card.viewport.horizontal.visible,
+            card.viewport.horizontal.right_offset,
+            card.viewport.vertical.is_default()
+        ),
+        (60, 12.5, true)
+    );
+}
+
+#[test]
 fn scrolling_to_the_latest_bar_keeps_the_zoom_and_the_price_range() {
     let mut card = ChartCard::default();
     let total = 500;

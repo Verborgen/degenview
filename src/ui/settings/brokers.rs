@@ -40,6 +40,18 @@ pub struct BrokersState {
     forms: HashMap<&'static str, BrokerForm>,
     /// Which broker cards are unfolded; none until the user folds one either way.
     open: HashMap<&'static str, Option<bool>>,
+    /// Eastmoney browser sign-in and watchlist pull.
+    sync_pending: Option<Pending<Result<crate::service::watchlist_sync::EastmoneySync, crate::service::watchlist_sync::SyncError>>>,
+    sync_message: Option<(String, bool)>,
+    /// A finished pull waiting for the window host to add it to the watchlist store.
+    sync_import: Option<crate::service::watchlist_sync::EastmoneySync>,
+}
+
+impl BrokersState {
+    /// The synced stocks waiting to be imported, taken once by the Settings host.
+    pub fn take_sync_import(&mut self) -> Option<crate::service::watchlist_sync::EastmoneySync> {
+        self.sync_import.take()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -229,6 +241,8 @@ pub fn body(
         broker_card(ui, hub, broker, form, open);
         ui.add_space(10.0);
     }
+    watchlist_sync_section(ui, state);
+    ui.add_space(10.0);
     let paper = paper_choices(ui, hub);
     ui.add_space(14.0);
     ui.horizontal_top(|ui| {
@@ -246,6 +260,134 @@ pub fn body(
         );
     });
     paper
+}
+
+/// Sign-in backed watchlist sync: one browser login per platform, then the account's own list.
+fn watchlist_sync_section(ui: &mut egui::Ui, state: &mut BrokersState) {
+    if let Some(pending) = &mut state.sync_pending {
+        let answer = pending.poll();
+        if let Some(answer) = answer {
+            state.sync_pending = None;
+            match answer {
+                Ok(sync) => {
+                    let count = sync.items.len();
+                    let sections = sync.sections.len();
+                    state.sync_message = Some((
+                        tr!(
+                            "Synced {count} stocks from Eastmoney as {sections} industry boards in 东方财富自选",
+                            count = count,
+                            sections = sections
+                        ),
+                        false,
+                    ));
+                    state.sync_import = Some(sync);
+                }
+                Err(error) => {
+                    state.sync_message = Some((sync_error_text(&error), true));
+                }
+            }
+        }
+    }
+    if state.sync_pending.is_some() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(300));
+    }
+    titled_group(ui, tr!("Watchlist sync"), |ui| {
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            let button_label = if state.sync_pending.is_some() {
+                tr!("Waiting for sign-in…")
+            } else {
+                tr!("Sign in & sync")
+            };
+            let button_width = kit::sheet_button_width(ui, button_label, false);
+            let text_width = (ui.available_width() - button_width - 14.0).max(160.0);
+            ui.allocate_ui_with_layout(
+                vec2(text_width, 0.0),
+                egui::Layout::top_down(egui::Align::LEFT),
+                |ui| {
+                    ui.set_width(text_width);
+                    ui.label(kit::text(
+                        "东方财富",
+                        kit::size::BODY,
+                        kit::SEMIBOLD,
+                        theme::text_primary(),
+                    ));
+                    ui.add_space(3.0);
+                    muted(
+                        ui,
+                        tr!(
+                            "Opens the Eastmoney sign-in page in a browser window. After you sign in, close the window and your account watchlist is imported automatically into 东方财富自选, grouped by industry board."
+                        ),
+                    );
+                },
+            );
+            if kit::sheet_button(
+                ui,
+                button_label,
+                false,
+                state.sync_pending.is_none(),
+            )
+            .clicked()
+            {
+                let notify = Some(crate::service::notify::Notify::from(ui.ctx()));
+                state.sync_pending = Some(crate::service::watchlist_sync::start_eastmoney(notify));
+                state.sync_message = None;
+            }
+        });
+        if state.sync_pending.is_some() {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add(LoadingIndicator::new().size(13.0));
+                muted(
+                    ui,
+                    tr!("Sign in in the browser window, then close it. Sync continues automatically."),
+                );
+            });
+        }
+        if let Some((message, is_error)) = &state.sync_message {
+            ui.add_space(8.0);
+            ui.add(
+                egui::Label::new(kit::text(
+                    message,
+                    kit::size::CAPTION + 0.5,
+                    kit::REGULAR,
+                    if *is_error { kit::RED } else { kit::GREEN },
+                ))
+                .wrap(),
+            );
+        }
+        ui.add_space(12.0);
+    });
+}
+
+fn sync_error_text(error: &crate::service::watchlist_sync::SyncError) -> String {
+    use crate::service::watchlist_sync::SyncError;
+    match error {
+        SyncError::BrowserMissing => tr!(
+            "Microsoft Edge was not found on this PC, so the Eastmoney sign-in window could not open."
+        )
+        .to_owned(),
+        SyncError::BrowserLaunch(message) => {
+            tr!("The sign-in browser did not open: {error}", error = message).to_owned()
+        }
+        SyncError::NotSignedIn => tr!(
+            "No Eastmoney login was detected. Sign in in the browser window and try again."
+        )
+        .to_owned(),
+        SyncError::Cookies(message) => {
+            tr!("Could not read the browser login: {error}", error = message).to_owned()
+        }
+        SyncError::Network(message) => {
+            tr!("Could not reach Eastmoney: {error}", error = message).to_owned()
+        }
+        SyncError::Response(message) => {
+            tr!("Eastmoney returned an unexpected answer: {error}", error = message).to_owned()
+        }
+        SyncError::Empty => {
+            tr!("The Eastmoney account has no stocks in its watchlist.").to_owned()
+        }
+    }
 }
 
 /// How paper trading behaves on this Mac; the new choices when the user changed them.

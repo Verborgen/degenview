@@ -19,6 +19,37 @@ No account. No subscription.
 
 </div>
 
+## 本仓库修改说明（中文增强版）
+
+本仓库是基于上游 [`degenview/degenview`](https://github.com/degenview/degenview)（`v0.6.0-rc.57`，GPL-3.0-only）的个人修改版，面向 A 股使用场景增加了以下功能与修复。原项目未改动的功能保持上游行为。
+
+### 1. 东方财富 A 股行情与自选股同步
+
+- **新增东方财富 A 股数据源**：支持上海、深圳、北京市场的 K 线、代码/名称/拼音搜索和批量自选报价（`crates/market/src/eastmoney/`、`crates/market-core/src/market/grammar/eastmoney.rs`）。
+- **东方财富自选股自动同步**：在 **设置 → 券商 → 自选股同步** 中使用东方财富账号登录一次（使用独立的持久化 Edge 配置目录），之后同步会直接复用登录态读取账号内的自选股并导入本地 `东方财富自选` 列表，无需手动粘贴股票代码。
+- **按行业板块分类**：同步时批量查询东方财富行业分类（`RPT_F10_BASIC_ORGINFO` 的 `EM2016` 一级行业），按“医药生物、食品饮料、金融……”等板块分组，每个板块按股票数量降序排列；ETF、指数等无行业数据的标的归入末尾的“其他”。
+- **自选股清零/覆盖重建**：每次同步采用覆盖式导入，先清空 `东方财富自选` 的旧条目和旧板块，再按本次账号数据重建，避免重复股票或已删除股票残留（即“自选股清零”后重新写入）。
+- **只保留东方财富入口**：移除了同花顺、通达信入口以及此前“粘贴代码导入”的临时方案，设置页仅保留东方财富自选股同步。
+- **修复 A 股自选全部显示 ⚠ / 无报价**：修复了两个问题：
+  1. 东方财富行情域名始终绕过系统代理（包括 PAC 自动代理）并强制 IPv4 直连，避免本机代理链路导致 `push2.eastmoney.com` 的 TLS 连接被关闭；
+  2. 东方财富上游返回错误时正确识别未登录/空列表，不再误报为“自选股是空的”。
+  该修复对应 `src/service/net/agent.rs`、`src/service/net/http.rs`、`src/service/watchlist_sync.rs` 等文件。
+
+### 2. 图表与界面
+
+- **个股信息单行显示**：图表卡片顶部的个股名称、代码、交易所、最新价和涨跌信息合并到同一行显示（`src/ui/chart/card/header.rs`、`frame.rs`、`mod.rs`）。
+- **隐藏 A 股图标**：A 股图标不再显示；相关 favicon/官网图标代码保留，`src/service/image/icon.rs` 中的 `EASTMONEY_ARTWORK` 开关可重新启用。
+- **价格轴自动适配**：新增“自动（适配屏幕）”价格轴操作，可通过图表导航按钮和价格轴右键菜单切换自动缩放（`src/ui/chart/buttons.rs`、`scale_menu.rs`、`src/model/chart/price_scale.rs`、`src/workspace/chart/context/mod.rs`）。
+
+### 3. 构建与运行
+
+- 目标平台：Windows x64，版本 `v0.6.0-rc.57`。
+- 构建命令：`cargo build --release`
+- 可执行文件：`target/release/degenview.exe`
+- 本地数据目录：`%APPDATA%\es.nico.degenview`（自选股列表、东方财富登录态 Browser Profile、SQLite 数据库均不随源码上传；构建产物 `target/` 已由 `.gitignore` 忽略）。
+
+> 说明：本修改版遵循原项目的 GPL-3.0-only 许可证；上游原有的下载、Homebrew 和更新器链接仍然指向官方仓库。
+
 ## Why DegenView
 
 - **Free and open source.** GPL-3.0, no paywalled features.

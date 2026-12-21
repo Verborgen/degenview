@@ -76,8 +76,18 @@ pub fn install(ctx: &egui::Context) {
     let loader = CachedImageLoader::new(
         disk::global(),
         Box::new(|url| {
-            crate::service::net::http::get_bytes(url, MAX_IMAGE_BYTES)
-                .map_err(|error| error.to_string())
+            crate::service::net::http::get_bytes_with_headers(
+                url,
+                &[
+                    ("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"),
+                    (
+                        "Accept",
+                        "image/avif,image/webp,image/png,image/svg+xml,image/*,*/*;q=0.8",
+                    ),
+                ],
+                MAX_IMAGE_BYTES,
+            )
+            .map_err(|error| error.to_string())
         }),
         Box::new(|job| work_queue::IMAGES.submit(job)),
     );
@@ -266,6 +276,8 @@ pub fn sniff_mime(bytes: &[u8]) -> Option<&'static str> {
         Some("image/gif")
     } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         Some("image/webp")
+    } else if bytes.len() >= 4 && bytes[..4] == [0, 0, 1, 0] {
+        Some("image/x-icon")
     } else if is_svg(bytes) {
         Some("image/svg+xml")
     } else {

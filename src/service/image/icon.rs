@@ -60,6 +60,9 @@ const NEGATIVE_TTL: Duration = Duration::from_secs(86_400);
 const FAILURE_RETRY: Duration = Duration::from_secs(180);
 /// Longest string still plausibly a ticker; anything longer is a contract address.
 const MAX_SYMBOL_LENGTH: usize = 12;
+/// A-share artwork is hidden until a clean SVG source is chosen. The company-site favicon
+/// lookup stays here so switching it back on is one flag.
+const EASTMONEY_ARTWORK: bool = false;
 
 #[derive(Default)]
 struct Entry {
@@ -81,8 +84,14 @@ fn cache() -> &'static Mutex<HashMap<String, Entry>> {
 fn key(source: DataSource, ticker: &str) -> String {
     let key = format!("{}:{}", source.watchlist_slug(), ticker.to_lowercase());
     // Answers stored without asking the listing gave a stock a coin's picture.
-    if source.may_be_traditional(ticker) {
+    let key = if source.may_be_traditional(ticker) {
         key + "#listed"
+    } else {
+        key
+    };
+    // Eastmoney used to cache a clean miss for every A-share; read its company artwork anew.
+    if source == DataSource::Eastmoney {
+        key + "#company"
     } else {
         key
     }
@@ -123,8 +132,17 @@ pub fn country_flag_url(code: &str) -> String {
     )
 }
 
+/// Whether this market's artwork is deliberately hidden for now; callers leave its icon slot blank
+/// instead of drawing a monogram or asking the icon chain for a picture.
+pub fn hides_artwork(source: DataSource) -> bool {
+    source == DataSource::Eastmoney && !EASTMONEY_ARTWORK
+}
+
 /// The cached icon URL for a market, or `None` if unresolved (callers draw a monogram).
 pub fn get_url(source: DataSource, ticker: &str) -> Option<String> {
+    if hides_artwork(source) {
+        return None;
+    }
     // Also what an earlier version stored for such a market: another market's artwork.
     if has_no_artwork(source, ticker) {
         return None;
@@ -282,11 +300,17 @@ fn resolve(source: DataSource, ticker: &str, base: &str) -> (Option<String>, boo
     // A Vietnamese or a Russian share has no artwork service: a coin sharing its ticker would lend
     // it the coin's picture, and a US logo service would fetch the wrong company. A synthetic
     // index has nothing behind it: its emblem is put together.
-    if matches!(
-        source,
-        DataSource::Vci | DataSource::Moex | DataSource::Eastmoney | DataSource::Deriv
-    ) {
+    if matches!(source, DataSource::Vci | DataSource::Moex | DataSource::Deriv) {
         return (None, false);
+    }
+    // An A-share's company profile names its website; the browser icon there is the company's
+    // own mark, instead of a coin or an unrelated US company sharing the digits.
+    if source == DataSource::Eastmoney {
+        return if hides_artwork(source) {
+            (None, false)
+        } else {
+            eastmoney_icon(ticker)
+        };
     }
     if has_no_artwork(source, ticker) {
         return (None, false);
@@ -468,6 +492,236 @@ fn stock_icon(ticker: &str) -> (Option<String>, bool) {
     )
 }
 
+/// The company website's icon for an A-share: Eastmoney's company profile names the site, and
+/// its icon link (or `/favicon.ico`) is the listed company's own mark. Older misses are kept out
+/// of this lookup by the `#company` cache-key suffix.
+fn eastmoney_icon(ticker: &str) -> (Option<String>, bool) {
+    let Some(code) = eastmoney_f10_code(ticker) else {
+        return (None, false);
+    };
+    let profile = format!(
+        "https://emweb.securities.eastmoney.com/PC_HSF10/CompanySurvey/PageAjax?code={code}"
+    );
+    let body = match crate::service::net::http::get_text(
+        &profile,
+        &[("Referer", "https://emweb.securities.eastmoney.com/")],
+        crate::service::net::http::Retry::Transient,
+    ) {
+        Ok(body) => body,
+        Err(_) => return (None, true),
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&body) else {
+        return (None, true);
+    };
+    let Some(origin) = value
+        .pointer("/jbzl/0/ORG_WEB")
+        .and_then(Value::as_str)
+        .and_then(site_origin)
+    else {
+        return (None, false);
+    };
+    let page_headers = [
+        ("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"),
+        ("Accept", "text/html,application/xhtml+xml,*/*;q=0.8"),
+    ];
+    let html = crate::service::net::http::get_bytes_with_headers(
+        &format!("{origin}/"),
+        &page_headers,
+        512 * 1024,
+    )
+    .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    .unwrap_or_default();
+    let candidates = site_icon_candidates(&origin, &html);
+    first_found(candidates.into_iter().map(probe_site_icon))
+}
+
+fn eastmoney_f10_code(ticker: &str) -> Option<String> {
+    let symbol = ticker.trim().to_uppercase();
+    if symbol.len() == 8
+        && matches!(&symbol[..2], "SH" | "SZ" | "BJ")
+        && symbol[2..].chars().all(|c| c.is_ascii_digit())
+    {
+        return Some(symbol);
+    }
+    let (code, market) = symbol.split_once('.')?;
+    if !matches!(market, "SH" | "SZ" | "BJ")
+        || code.is_empty()
+        || !code.chars().all(|c| c.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(format!("{market}{code}"))
+}
+
+fn site_origin(website: &str) -> Option<String> {
+    let website = website.trim();
+    if website.is_empty() {
+        return None;
+    }
+    let with_scheme = if website.starts_with("http://") || website.starts_with("https://") {
+        website.to_owned()
+    } else {
+        format!("https://{website}")
+    };
+    let (scheme, rest) = with_scheme.split_once("://")?;
+    let host = rest.split(['/', '?', '#']).next()?;
+    if host.is_empty() {
+        return None;
+    }
+    Some(format!("{}://{}", scheme.to_ascii_lowercase(), host))
+}
+
+fn site_icon_candidates(origin: &str, html: &str) -> Vec<String> {
+    let mut found: Vec<(u8, String)> = Vec::new();
+    for tag in html_tags(html, "link") {
+        let rel = attribute(tag, "rel")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let type_ = attribute(tag, "type")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !rel.contains("icon") {
+            continue;
+        }
+        let Some(href) = attribute(tag, "href").and_then(|href| resolve_link(origin, &href))
+        else {
+            continue;
+        };
+        let score = if rel.contains("apple-touch-icon") {
+            0
+        } else if type_.contains("png") || href.to_ascii_lowercase().contains(".png") {
+            1
+        } else if type_.contains("svg") || href.to_ascii_lowercase().contains(".svg") {
+            3
+        } else {
+            2
+        };
+        found.push((score, href));
+    }
+    found.sort_by_key(|(score, _)| *score);
+    let mut urls: Vec<String> = found.into_iter().map(|(_, url)| url).collect();
+    for fallback in [
+        format!("{origin}/favicon.ico"),
+        format!("{origin}/apple-touch-icon.png"),
+    ] {
+        if !urls.contains(&fallback) {
+            urls.push(fallback);
+        }
+    }
+    urls.truncate(8);
+    urls
+}
+
+fn html_tags<'a>(html: &'a str, name: &str) -> Vec<&'a str> {
+    let mut tags = Vec::new();
+    let mut at = 0;
+    while let Some(open) = html[at..].find('<') {
+        let start = at + open;
+        let Some(close) = html[start..].find('>') else {
+            break;
+        };
+        let end = start + close + 1;
+        let tag = &html[start..end];
+        let head = tag[1..].trim_start();
+        if head.len() >= name.len()
+            && head[..name.len()].eq_ignore_ascii_case(name)
+            && head[name.len()..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_ascii_whitespace() || c == '/')
+        {
+            tags.push(tag);
+        }
+        at = end;
+    }
+    tags
+}
+
+fn attribute(tag: &str, name: &str) -> Option<String> {
+    let lower = tag.to_ascii_lowercase();
+    let bytes = tag.as_bytes();
+    let mut at = 0;
+    while let Some(found) = lower[at..].find(name) {
+        let start = at + found;
+        let end = start + name.len();
+        let boundary = |index: usize| {
+            !bytes
+                .get(index)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
+        };
+        if !boundary(start.wrapping_sub(1)) || !boundary(end) {
+            at = end;
+            continue;
+        }
+        let mut i = end;
+        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+            i += 1;
+        }
+        if bytes.get(i) != Some(&b'=') {
+            at = end;
+            continue;
+        }
+        i += 1;
+        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+            i += 1;
+        }
+        let quote = match bytes.get(i).copied() {
+            Some(b'"' | b'\'') => {
+                let quote = bytes[i];
+                i += 1;
+                Some(quote)
+            }
+            _ => None,
+        };
+        let value_start = i;
+        if let Some(quote) = quote {
+            let value_end = tag[value_start..].find(quote as char)? + value_start;
+            return Some(tag[value_start..value_end].to_owned());
+        }
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+            i += 1;
+        }
+        return Some(tag[value_start..i].to_owned());
+    }
+    None
+}
+
+fn resolve_link(origin: &str, href: &str) -> Option<String> {
+    let href = href.trim();
+    if href.is_empty() || href.starts_with("data:") || href.starts_with("javascript:") {
+        return None;
+    }
+    if href.starts_with("http://") || href.starts_with("https://") {
+        return Some(href.to_owned());
+    }
+    if let Some(rest) = href.strip_prefix("//") {
+        return Some(format!("https://{rest}"));
+    }
+    if href.starts_with('/') {
+        return Some(format!("{origin}{href}"));
+    }
+    Some(format!("{origin}/{}", href.trim_start_matches("./")))
+}
+
+fn probe_site_icon(url: String) -> Result<Option<String>, ()> {
+    let headers = [
+        ("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"),
+        (
+            "Accept",
+            "image/avif,image/webp,image/png,image/svg+xml,image/*,*/*;q=0.8",
+        ),
+    ];
+    match crate::service::net::http::get_bytes_with_headers(&url, &headers, 1024 * 1024) {
+        Ok(bytes) if !bytes.is_empty() && super::loader::sniff_mime(&bytes).is_some() => {
+            Ok(Some(url))
+        }
+        Ok(_) => Ok(None),
+        Err(crate::service::net::http::Error::Status(404 | 410))
+        | Err(crate::service::net::http::Error::BodyTooLarge(_)) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
 /// The first artwork found, asking no further once there is one, and whether a probe failed on
 /// the way (which matters only when none was found).
 fn first_found(
@@ -560,6 +814,35 @@ fn parse_dex_pair(body: &str) -> Option<DexPairIcon> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eastmoney_company_codes_and_old_misses_use_a_fresh_key() {
+        assert_eq!(eastmoney_f10_code("300133.SZ").as_deref(), Some("SZ300133"));
+        assert_eq!(eastmoney_f10_code("600519.SH").as_deref(), Some("SH600519"));
+        assert_eq!(eastmoney_f10_code("830799.BJ").as_deref(), Some("BJ830799"));
+        assert_eq!(eastmoney_f10_code("SZ000001").as_deref(), Some("SZ000001"));
+        assert_eq!(eastmoney_f10_code("BTCUSDT"), None);
+        assert_ne!(
+            key(DataSource::Eastmoney, "300133.SZ"),
+            "eastmoney:300133.sz"
+        );
+    }
+
+    #[test]
+    fn a_company_sites_icon_links_are_resolved_and_ranked() {
+        let html = r#"<html><head>
+            <link rel="icon" type="image/x-icon" href="/img/site.ico">
+            <link rel="apple-touch-icon" sizes="180x180" href="//cdn.example.com/a.png">
+        </head></html>"#;
+        let urls = site_icon_candidates("https://www.example.com", html);
+        assert_eq!(
+            urls[0],
+            "https://cdn.example.com/a.png",
+            "touch icons first: {urls:?}"
+        );
+        assert_eq!(urls[1], "https://www.example.com/img/site.ico");
+        assert!(urls.contains(&"https://www.example.com/favicon.ico".to_owned()));
+    }
 
     #[test]
     fn an_answer_stored_before_perpetuals_asked_their_listing_is_not_read_again() {

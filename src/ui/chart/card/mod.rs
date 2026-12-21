@@ -336,6 +336,8 @@ pub struct ChartCard {
     closable: bool,
     /// Whether the header last drawn needed a second row.
     header_wraps: std::cell::Cell<bool>,
+    /// The last bar's OHLC/volume readout, painted inline on the header's title row.
+    header_readout: std::cell::RefCell<Option<header::HeaderReadout>>,
     /// A human-readable title shown instead of an opaque provider id.
     title: Option<String>,
     /// The choices of a multi-choice prediction market; empty for every other chart.
@@ -564,6 +566,7 @@ impl Default for ChartCard {
             top_inset: 0.0,
             closable: false,
             header_wraps: Default::default(),
+            header_readout: Default::default(),
             title: None,
             series: Vec::new(),
             series_cutoff: None,

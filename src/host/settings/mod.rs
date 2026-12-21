@@ -57,6 +57,8 @@ pub enum SettingsHostAction {
     Restart,
     /// Graphics prefs were saved; the app applies the surface on its next frame.
     ApplyGraphics(GraphicsPrefs),
+    /// A browser sign-in pulled the Eastmoney account's watchlist into the app.
+    ImportSyncedWatchlist(crate::service::watchlist_sync::EastmoneySync),
 }
 
 /// What the Storage page's background work reports back, on the UI thread's next frame.
@@ -380,6 +382,9 @@ impl SettingsHost {
                 SettingsAction::SetPaperPrefs(prefs) => {
                     // Applied in memory even when the save fails, like the theme.
                     let _ = trading_hub.set_paper_prefs(store, prefs);
+                }
+                SettingsAction::ImportSyncedWatchlist(sync) => {
+                    out.push(SettingsHostAction::ImportSyncedWatchlist(sync));
                 }
                 SettingsAction::RetryRegistration => {
                     out.push(SettingsHostAction::RetryRegistration);

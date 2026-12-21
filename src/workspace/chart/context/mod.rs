@@ -1093,6 +1093,11 @@ impl ChartWorkspace {
         for (chart_id, pick) in picks {
             match pick {
                 ScalePick::Mode(mode) => self.set_scale_mode(chart_id, mode),
+                ScalePick::ToggleAutoScale => {
+                    if let Some(chart) = self.charts.iter_mut().find(|chart| chart.id == chart_id) {
+                        chart.chart.toggle_price_autoscale();
+                    }
+                }
                 ScalePick::ToggleInverted => {
                     if let Some(chart) = self.charts.iter().find(|chart| chart.id == chart_id) {
                         self.set_scale_inverted(chart_id, !chart.scale_inverted);

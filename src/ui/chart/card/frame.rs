@@ -443,6 +443,7 @@ impl ChartCard {
             (data.line, data.bars, data.candles, data.chart_type);
         let (style, plot, rect, full_rect) =
             (&layout.style, layout.plot, layout.rect, layout.full_rect);
+        self.header_readout.borrow_mut().take();
         let main_visible = layout.main_visible;
         let colors = self.bar_colors(chart_type);
         let main_painter = if main_visible {
@@ -729,12 +730,9 @@ impl ChartCard {
         let format = self.price_format();
         let mut projection =
             view.projection(plot, bars, data.candles, format, calendar, painter.ctx());
-        // The header covers the plot's top and the values line stands under it, both painted
-        // over the drawings.
+        // The header covers the plot's top, painted over the drawings. The bar readout rides on
+        // the header's own row (see `header.rs`), so it takes no extra vertical space here.
         let values_line = style.ohlc_readout && main_visible && !bars.is_empty();
-        if values_line {
-            projection.header_bottom += values_line::LINE_HEIGHT;
-        }
         // A plot with no room can be inside out, which the drawings' geometry is not made for.
         if main_visible {
             layer.paint(&clipped, &projection, drawing);
@@ -825,12 +823,7 @@ impl ChartCard {
             ),
             plot.max,
         );
-        let legend_top = below_header.top()
-            + if values_line {
-                values_line::LINE_HEIGHT
-            } else {
-                0.0
-            };
+        let legend_top = below_header.top();
         let mut legend = self.legend_plan(data, layout, named_bar, &all_series, legend_top);
         let legend_look = self.legend_look(data, style);
         for (index, (pane_rect, (id, pine))) in layout
@@ -1031,15 +1024,16 @@ impl ChartCard {
                 ..info.clone()
             };
             let previous = index.checked_sub(1).map(|before| bars[before].close);
-            let bottom = self.paint_values_line(
-                &main_painter,
-                below_header,
-                style,
+            let items = self.line_items(
                 &whole,
-                (index, &bars[index], previous),
+                index,
+                &bars[index],
                 show_volume && !volume_listed,
             );
-            status_bottom = status_bottom.max(bottom);
+            let color = self
+                .bar_colors(chart_type)
+                .of(&bars[index], previous);
+            *self.header_readout.borrow_mut() = Some(header::HeaderReadout { items, color });
         }
         legend.stacks.retain(|stack| !stack.rows.is_empty());
         overlays.legend(painter, &legend, legend_look);

@@ -328,6 +328,8 @@ pub static UPDATES: WorkQueue = WorkQueue::new(1);
 /// A sign-in waits on the user at the broker's site for up to ten minutes, so it has a worker of
 /// its own and never holds one of the others.
 pub static SIGN_IN: WorkQueue = WorkQueue::new(1);
+/// Watchlist sync waits on a browser sign-in window without blocking the other sign-in flows.
+pub static WATCHLIST_SYNC: WorkQueue = WorkQueue::new(1);
 
 /// Chart snapshots, file dialogs and tests that read a saved key wait on things that take as long
 /// as the user or the network does (a save panel, a Keychain prompt, an upload), so they never

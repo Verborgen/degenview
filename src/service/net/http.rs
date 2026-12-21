@@ -322,10 +322,19 @@ fn get_with(
 
 /// A GET that returns the body as bytes, for images. `max_body_bytes` bounds what is read.
 pub fn get_bytes(url: &str, max_body_bytes: u64) -> Result<Vec<u8>, Error> {
+    get_bytes_with_headers(url, &[], max_body_bytes)
+}
+
+/// [`get_bytes`] with caller headers, for sites that answer differently to a browser request.
+pub fn get_bytes_with_headers(
+    url: &str,
+    headers: &[(&str, &str)],
+    max_body_bytes: u64,
+) -> Result<Vec<u8>, Error> {
     fetch(
         agent_for(url),
         url,
-        &[],
+        headers,
         Retry::Transient,
         &AnyTurn,
         std::thread::sleep,

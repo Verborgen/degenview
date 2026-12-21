@@ -10,6 +10,14 @@ const TITLE_ROW: f32 = 2.0 * header_buttons::TITLE_LINE;
 /// How far the star's own margins eat into the row's gaps, on each side of it.
 const STAR_TUCK: f32 = 3.0;
 
+/// The values line's content, carried from the body to the header so it can sit on the same row
+/// as the market title instead of taking a row of its own.
+#[derive(Clone)]
+pub(super) struct HeaderReadout {
+    pub(super) items: Vec<(String, String)>,
+    pub(super) color: egui::Color32,
+}
+
 impl ChartCard {
     /// How high the header stands: a second row only where the last one drawn needed it.
     pub fn header_height(&self) -> f32 {
@@ -309,6 +317,40 @@ impl ChartCard {
                         }
                         if let Some((text, color)) = &inline_change {
                             ui.label(egui::RichText::new(text).size(12.0).color(*color));
+                        }
+                        // The bar's open/high/low/close and volume follow on the same row instead
+                        // of taking a second status line under the header.
+                        if let Some(readout) = self.header_readout.borrow().as_ref() {
+                            let font = egui::FontId::proportional(12.0);
+                            let gap = ui.spacing().item_spacing.x;
+                            for (label, value) in &readout.items {
+                                let mut job = egui::text::LayoutJob::default();
+                                job.append(
+                                    &format!("{label} "),
+                                    0.0,
+                                    egui::TextFormat::simple(font.clone(), theme::text_secondary()),
+                                );
+                                job.append(
+                                    value,
+                                    0.0,
+                                    egui::TextFormat::simple(font.clone(), readout.color),
+                                );
+                                let galley = ui.painter().layout_job(job);
+                                let width = galley.size().x;
+                                if ui.available_width() < gap + width {
+                                    break;
+                                }
+                                let (rect, _) = ui.allocate_exact_size(
+                                    Vec2::new(width, TITLE_ROW),
+                                    Sense::hover(),
+                                );
+                                let y = rect.center().y - galley.size().y / 2.0;
+                                ui.painter().galley(
+                                    Pos2::new(rect.left(), y),
+                                    galley,
+                                    readout.color,
+                                );
+                            }
                         }
                     });
                     // A second row only for what the first has no room for: the change, or the

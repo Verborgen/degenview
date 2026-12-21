@@ -50,18 +50,21 @@ pub enum NavAction {
     ScrollLeft,
     ScrollRight,
     Reset,
+    /// Fit the visible bars' prices to the screen by returning the price axis to autoscale.
+    AutoScale,
     /// To the newest bar, keeping the zoom. Not a button of the group: [`latest`] draws it.
     ScrollToLatest,
 }
 
 impl NavAction {
     /// The buttons of the navigation group, left to right.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ScrollLeft,
         Self::ScrollRight,
         Self::Reset,
+        Self::AutoScale,
     ];
 
     pub fn label(self) -> &'static str {
@@ -71,6 +74,7 @@ impl NavAction {
             Self::ScrollLeft => tr!("Scroll to the left"),
             Self::ScrollRight => tr!("Scroll to the right"),
             Self::Reset => tr!("Reset chart view"),
+            Self::AutoScale => tr!("Auto (fits data to screen)"),
             Self::ScrollToLatest => tr!("Scroll to the most recent bar"),
         }
     }
@@ -80,7 +84,11 @@ impl NavAction {
         match self {
             Self::Reset => Some(shortcut::RESET_VIEW),
             Self::ScrollToLatest => Some(shortcut::SCROLL_TO_LATEST),
-            Self::ZoomIn | Self::ZoomOut | Self::ScrollLeft | Self::ScrollRight => None,
+            Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ScrollLeft
+            | Self::ScrollRight
+            | Self::AutoScale => None,
         }
     }
 
@@ -99,6 +107,7 @@ impl NavAction {
             Self::ScrollLeft => Icon::ChevronLeft,
             Self::ScrollRight => Icon::ChevronRight,
             Self::Reset => Icon::Undo,
+            Self::AutoScale => Icon::Maximize,
             Self::ScrollToLatest => Icon::ChevronsRight,
         }
     }
@@ -192,7 +201,7 @@ fn group_width(count: usize) -> f32 {
 /// The group's pill and the rect of each button, in the middle of `plot`'s foot as TradingView
 /// has them, or at the nearest clear place along it where something (`taken`: a script table, the
 /// DegenView mark) stands there.
-pub fn navigation_rects(plot: Rect, tables: &[Rect]) -> (Rect, [Rect; 5]) {
+pub fn navigation_rects(plot: Rect, tables: &[Rect]) -> (Rect, [Rect; 6]) {
     let size = vec2(group_width(NavAction::ALL.len()), BUTTON + 2.0 * PADDING);
     let lane = Rect::from_x_y_ranges(
         plot.left() + INSET..=plot.right() - INSET,
@@ -282,7 +291,7 @@ fn clear_place(lane: Rect, width: f32, home: Edge, taken: &[Rect]) -> Rect {
         .unwrap_or_else(|| at(start))
 }
 
-fn button_rects(pill: Rect) -> [Rect; 5] {
+fn button_rects<const N: usize>(pill: Rect) -> [Rect; N] {
     std::array::from_fn(|index| {
         Rect::from_min_size(
             Pos2::new(
@@ -545,7 +554,7 @@ mod tests {
         let (pill, buttons) = navigation_rects(plot(), &[]);
         assert!((pill.center().x - plot().center().x).abs() < 0.5);
         assert_eq!(pill.bottom(), plot().bottom() - INSET);
-        assert!(pill.contains_rect(buttons[0]) && pill.contains_rect(buttons[4]));
+        assert!(pill.contains_rect(buttons[0]) && pill.contains_rect(buttons[5]));
     }
 
     #[test]
@@ -716,6 +725,21 @@ mod tests {
             });
             assert_eq!(clicked, expected, "{visibility:?}");
         }
+    }
+
+    #[test]
+    fn the_fit_button_reports_a_click() {
+        use crate::model::chart::canvas::ChartCanvas;
+        let style = CanvasStyle::resolve(&ChartCanvas::default());
+        let (_, buttons) = navigation_rects(plot(), &[]);
+        let ctx = egui::Context::default();
+        let mut clicked = None;
+        click_at(&ctx, buttons[5].center(), |ui| {
+            if let Some(action) = navigation(ui, Id::unique("nav"), plot(), &[], &style, true) {
+                clicked = Some(action);
+            }
+        });
+        assert_eq!(clicked, Some(NavAction::AutoScale));
     }
 
     #[test]

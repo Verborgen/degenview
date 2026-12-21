@@ -316,6 +316,7 @@ impl Overlays for LiveOverlays<'_> {
             }
             let state = scale_menu::ScaleButton {
                 mode: scale.mode,
+                auto_scale: self.card.prices_fit_screen(),
                 inverted: scale.inverted,
                 logarithmic_drawn: scale.logarithmic,
             };
