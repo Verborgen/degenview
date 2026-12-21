@@ -32,11 +32,34 @@ static RUSSIAN_ROOTED_AGENT: LazyLock<FollowingAgent> = LazyLock::new(|| {
     })
 });
 
-/// The shared agent that asks `url`: the usual one, whose roots are the system's, or for the one
-/// host certified by the Russian root, the agent that trusts it.
+/// Eastmoney's IPv6 edges close the TLS connection without a close_notify, which rustls reports
+/// as an unexpected EOF, while the same hosts answer over IPv4. Every `eastmoney.com` host is
+/// therefore asked over IPv4 only (`push2his`, `push2`, `searchapi`).
+static EASTMONEY_IPV4_AGENT: LazyLock<FollowingAgent> = LazyLock::new(|| {
+    FollowingAgent::new(|config| {
+        config
+            .timeout_global(Some(TIMEOUT))
+            .http_status_as_error(false)
+            .ip_family(ureq::config::IpFamily::Ipv4Only)
+    })
+});
+
+/// Whether `url` names an Eastmoney host (the domain itself or one of its subdomains).
+pub(super) fn is_eastmoney_host(url: &str) -> bool {
+    super::current::host_of(url).is_some_and(|host| {
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        host == "eastmoney.com" || host.ends_with(".eastmoney.com")
+    })
+}
+
+/// The shared agent that asks `url`: the usual one, whose roots are the system's; Eastmoney's
+/// hosts over IPv4 only; or, for the one host certified by the Russian root, the agent that
+/// trusts it.
 fn agent_for(url: &str) -> &'static FollowingAgent {
     if trust::is_russian_rooted(url) {
         &RUSSIAN_ROOTED_AGENT
+    } else if is_eastmoney_host(url) {
+        &EASTMONEY_IPV4_AGENT
     } else {
         &AGENT
     }
@@ -578,6 +601,27 @@ mod tests {
             Err(Error::Network(_))
         ));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn eastmoney_hosts_are_recognised_for_ipv4() {
+        for url in [
+            "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+            "https://push2.eastmoney.com/api/qt/ulist.np/get",
+            "https://searchapi.eastmoney.com/api/suggest/get",
+            "https://eastmoney.com/",
+            "https://PUSH2.EASTMONEY.COM./x",
+        ] {
+            assert!(is_eastmoney_host(url), "{url}");
+        }
+        for url in [
+            "https://not-eastmoney.com/",
+            "https://eastmoney.com.example.org/",
+            "https://example.com/?u=eastmoney.com",
+            "not a url",
+        ] {
+            assert!(!is_eastmoney_host(url), "{url}");
+        }
     }
 
     #[test]
