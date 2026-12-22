@@ -29,6 +29,9 @@ pub struct Session {
     record: Mutex<Record>,
     /// The attempt handed out last and not yet settled.
     current: Mutex<Option<Attempt>>,
+    /// The rung the running app was confirmed on and is drawing with; cleared when it ends
+    /// normally. Still set when the process dies means the backend died with it (see `crashed`).
+    running: Mutex<Option<String>>,
     /// This launch's look for a GPU. Never persisted.
     search: Mutex<Search>,
 }
@@ -47,6 +50,7 @@ impl Session {
             dir,
             ladder,
             current: Mutex::new(None),
+            running: Mutex::new(None),
             search: Mutex::default(),
         };
         session.persist(&lock(&session.record));
@@ -108,11 +112,34 @@ impl Session {
         }
     }
 
-    /// Confirms the attempt in progress, if there is one: what the window's frames call.
+    /// Confirms the attempt in progress, if there is one: what the window's frames call. The rung
+    /// is remembered as the one the app is running on until it ends normally.
     pub fn confirm_current(&self) {
         let current = lock(&self.current).clone();
         if let Some(attempt) = current {
             self.confirm(&attempt);
+            *lock(&self.running) = Some(attempt.rung.clone());
+        }
+    }
+
+    /// The app ended normally: whatever rung it ran on did its job.
+    pub fn end(&self) {
+        *lock(&self.running) = None;
+    }
+
+    /// The app died on the rung it was confirmed on (today: the main thread dying in a panic, see `note_crash`): the rung is marked failed for this build, in memory and in the file, so the
+    /// next launch skips the backend that died instead of trusting it again. Before a start was
+    /// confirmed there is nothing to mark here: an unfinished attempt is what `Record::open`
+    /// already reads as a failure.
+    pub fn crashed(&self) {
+        let Some(rung) = lock(&self.running).take() else {
+            return;
+        };
+        lock(&self.record).fail_running(&rung);
+        if let Some(dir) = &self.dir {
+            let mut shared = persist::load(dir);
+            shared.fail_running(&rung);
+            persist::save(dir, &shared);
         }
     }
 
@@ -261,6 +288,43 @@ mod tests {
             (shared.failed, shared.attempting),
             (vec!["first".to_owned()], None)
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_confirmed_rung_that_then_crashes_is_skipped_by_the_next_launch() {
+        let dir = scratch("crashes");
+        let first = open(&dir, "one");
+        first.select();
+        first.confirm_current();
+        first.crashed();
+        assert_eq!(persist::load(&dir).failed, ["first"]);
+        assert_eq!(open(&dir, "two").select().rung.name, "second");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_crash_before_the_start_was_confirmed_marks_nothing_new() {
+        let dir = scratch("early-crash");
+        let first = open(&dir, "one");
+        first.select();
+        first.crashed();
+        assert!(persist::load(&dir).failed.is_empty());
+        // The unfinished attempt is what makes the next launch skip the rung.
+        assert_eq!(open(&dir, "two").select().rung.name, "second");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_rung_the_app_ended_on_normally_stays_confirmed() {
+        let dir = scratch("clean-end");
+        let first = open(&dir, "one");
+        first.select();
+        first.confirm_current();
+        first.end();
+        first.crashed();
+        assert!(persist::load(&dir).failed.is_empty());
+        assert_eq!(open(&dir, "two").select().rung.name, "first");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -161,6 +161,9 @@ pub fn install_panic_hook(notify: fn(&str)) {
         });
         previous(info);
         if thread == "main" {
+            // The backend that was drawing is not trusted again on this build (best effort, and a
+            // no-op unless a remembered start was already confirmed).
+            crate::graphics::note_crash();
             notify(&notice(&message, saved_in));
         }
     }));

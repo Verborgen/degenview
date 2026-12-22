@@ -173,6 +173,20 @@ impl Source {
             session.confirm(attempt);
         }
     }
+
+    /// The app ended normally on this selection's renderer.
+    fn end(&self) {
+        if let Self::Remembered(session) = self {
+            session.end();
+        }
+    }
+
+    /// The app died while it was drawing with a confirmed rung.
+    fn crashed(&self) {
+        if let Self::Remembered(session) = self {
+            session.crashed();
+        }
+    }
 }
 
 /// This launch's source, chosen on the first start.
@@ -233,13 +247,25 @@ fn drive<T, E>(source: &Source, mut run: impl FnMut(&Selection) -> Outcome<T, E>
             // The renderer was ready: the rung works, whatever else went wrong.
             Outcome::Started(value) => {
                 source.confirm(&selection);
+                source.end();
                 return Ok(value);
             }
             Outcome::Failed(error) => {
                 source.confirm(&selection);
+                source.end();
                 return Err(error);
             }
         }
+    }
+}
+
+/// The main thread is dying of a panic: the backend the app was confirmed on is marked failed in
+/// `graphics.json`, so the next start moves on to another one instead of trusting the backend
+/// that died. A start that never confirmed is already covered by `Record::open`. No-op when
+/// `WGPU_BACKEND` chose the backend, or when the panic came before the start was confirmed.
+pub fn note_crash() {
+    if let Some(source) = SOURCE.get() {
+        source.crashed();
     }
 }
 

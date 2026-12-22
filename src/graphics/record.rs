@@ -168,6 +168,13 @@ impl Record {
         own
     }
 
+    /// The app died on `rung` after its start was confirmed (a panic, or a hang the user had to
+    /// kill): the rung is out for this build like one that never confirmed, so the next start
+    /// moves on to the next backend instead of trusting the one that died.
+    pub fn fail_running(&mut self, rung: &str) {
+        self.mark_failed(rung.to_owned());
+    }
+
     fn mark_failed(&mut self, rung: String) {
         if !self.failed.contains(&rung) {
             self.failed.push(rung);

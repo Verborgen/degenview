@@ -63,8 +63,9 @@ fn show_error(title: &str, message: &str) {
     };
     let text = wide(message);
     let caption = wide(title);
-    // MB_OK | MB_ICONERROR
-    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), 0x10) };
+    // MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST: the window behind it has stopped
+    // drawing, so the dialog must come up in front of it, not hidden in the taskbar order.
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), 0x10 | 0x10000 | 0x40000) };
 }
 
 #[cfg(not(windows))]
