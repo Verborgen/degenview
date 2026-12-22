@@ -750,7 +750,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut clicked = None;
         click_at(&ctx, buttons[5].center(), |ui| {
-            if let Some(action) = navigation(ui, Id::unique("nav"), plot(), &[], &style, true) {
+            if let Some(action) = navigation(ui, Id::unique("nav"), plot(), &[], &style, true, &mut Vec::new()) {
                 clicked = Some(action);
             }
         });
