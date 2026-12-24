@@ -226,6 +226,9 @@ pub struct SymbolPicker {
     query: String,
     scope: Scope,
     venue: Option<DataSource>,
+    /// The user chose "All venues" on the Stocks tab: until then that tab searches Eastmoney
+    /// alone (its A-share venue).
+    stocks_all_venues: bool,
     /// The portfolio the Dashboards tab's cards cover; `None` covers them all.
     card_scope: Option<u64>,
     search: SymbolSearch,
@@ -312,6 +315,7 @@ impl SymbolPicker {
             query: String::new(),
             scope: Scope::All,
             venue: None,
+            stocks_all_venues: false,
             card_scope: None,
             search: SymbolSearch::new(backend),
             caches,
@@ -615,7 +619,14 @@ impl SymbolPicker {
 
     /// What the box asks for: its text, or a `VENUE:SYMBOL` read as a venue and a symbol.
     fn lookup(&self) -> Lookup {
-        Lookup::of(&self.query, self.scope, self.venue)
+        Lookup::of(&self.query, self.scope, self.venue_in_use())
+    }
+
+    /// The venue the box searches: the one chosen, else Eastmoney on the Stocks tab.
+    fn venue_in_use(&self) -> Option<DataSource> {
+        self.venue.or_else(|| {
+            (self.scope == Scope::Stocks && !self.stocks_all_venues).then_some(DataSource::Eastmoney)
+        })
     }
 
     /// Drops ticks whose event is no longer listed: they would chart something not on screen.
@@ -919,14 +930,17 @@ impl SymbolPicker {
         if self.venue.is_some_and(|venue| !scope.includes(venue)) {
             self.venue = None;
         }
+        // Going back to the Stocks tab searches Eastmoney again until "All venues" is chosen.
+        self.stocks_all_venues = false;
         self.ticked = None;
         self.highlight = 0;
         self.search.ask_now();
     }
 
     fn set_venue(&mut self, venue: Option<DataSource>) {
-        if self.venue != venue {
+        if self.venue_in_use() != venue {
             self.venue = venue;
+            self.stocks_all_venues = self.scope == Scope::Stocks && venue.is_none();
             self.highlight = 0;
             self.search.ask_now();
         }

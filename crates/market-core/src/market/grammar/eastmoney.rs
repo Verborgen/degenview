@@ -11,13 +11,31 @@
 //! An index is a `.SH` code beginning with `0` (the Shanghai indices: 000001, 000300, 000688),
 //! a `.SZ` code beginning with `399` (the Shenzhen indices) or a `.BJ` code beginning with `899`
 //! (the Beijing index 899050).
+//!
+//! Eastmoney's own sector boards (板块) are written `BK` and digits as the venue names them,
+//! `BK1222` (影视院线), with no exchange suffix: they have no exchange and no company behind
+//! them, and are read as indices quoted in points.
 
 use super::SymbolGrammar;
 
 const EXCHANGES: [&str; 3] = ["SH", "SZ", "BJ"];
 
-/// Whether `id` names an index of one of the three exchanges.
+/// Whether `id` names one of Eastmoney's sector boards: `BK` and up to six digits, like `BK1222`.
+pub fn is_board(id: &str) -> bool {
+    let id = canonical(id);
+    let Some(digits) = id.strip_prefix("BK") else {
+        return false;
+    };
+    !digits.is_empty()
+        && digits.len() <= 6
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Whether `id` names an index of one of the three exchanges, or a sector board.
 pub fn is_index(id: &str) -> bool {
+    if is_board(id) {
+        return true;
+    }
     let id = canonical(id);
     let Some((code, exchange)) = split(&id) else {
         return false;
@@ -30,9 +48,10 @@ pub fn is_index(id: &str) -> bool {
     }
 }
 
-/// Whether `id` names one of the three exchanges' markets at all.
+/// Whether `id` names a market of the three exchanges or a sector board.
 pub fn is_known(id: &str) -> bool {
-    split(&canonical(id)).is_some()
+    let canonical = canonical(id);
+    is_board(&canonical) || split(&canonical).is_some()
 }
 
 /// `id` as this venue writes it: `600519.SH`, `000001.SZ`, `920185.BJ`. Text that is not an

@@ -426,9 +426,16 @@ impl DataSource {
     }
 
     /// Whether `symbol` is one of the Shanghai, Shenzhen or Beijing exchanges' indices
-    /// (`000001.SH`, `000300.SH`, `399001.SZ`, `899050.BJ`), quoted in points rather than yuan.
+    /// (`000001.SH`, `000300.SH`, `399001.SZ`, `899050.BJ`) or of Eastmoney's sector boards
+    /// (`BK1222`), quoted in points rather than yuan.
     pub fn is_eastmoney_index(self, symbol: &str) -> bool {
         self == Self::Eastmoney && grammar::eastmoney::is_index(symbol)
+    }
+
+    /// Whether `symbol` is one of Eastmoney's sector boards (`BK1222`, 影视院线): a sector's own
+    /// index, listed beside its shares on the Stocks and Indices tabs.
+    pub fn is_eastmoney_board(self, symbol: &str) -> bool {
+        self == Self::Eastmoney && grammar::eastmoney::is_board(symbol)
     }
 
     /// Whether `symbol` is an index: one of Yahoo's stock indices, a Vietcap index, one biquote

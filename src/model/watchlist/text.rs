@@ -452,7 +452,7 @@ fn instrument_from(token: &str, us_stocks: DataSource) -> Result<WatchlistInstru
             let symbol = source.display_symbol(&rest);
             if !is_eastmoney_symbol(&symbol) {
                 return Err(
-                    "Eastmoney markets are written like 600519.SH, 000001.SZ or 920185.BJ"
+                    "Eastmoney markets are written like 600519.SH, 000001.SZ, 920185.BJ or BK1222"
                         .to_owned(),
                 );
             }
@@ -521,14 +521,10 @@ fn formula_item(formula: &Formula) -> WatchlistInstrument {
     item(DataSource::Formula, &id, &title, &title)
 }
 
-/// A market Eastmoney charts, written `NNNNNN.SH`, `NNNNNN.SZ` or `NNNNNN.BJ`.
+/// A market Eastmoney charts, written `NNNNNN.SH`, `NNNNNN.SZ`, `NNNNNN.BJ`, or a sector board
+/// `BK1222`.
 fn is_eastmoney_symbol(symbol: &str) -> bool {
-    let Some((code, exchange)) = symbol.split_once('.') else {
-        return false;
-    };
-    code.len() == 6
-        && code.bytes().all(|byte| byte.is_ascii_digit())
-        && matches!(exchange, "SH" | "SZ" | "BJ")
+    degenview_market_core::market::grammar::eastmoney::is_known(symbol)
 }
 
 /// Whether `name` is shaped like a market Hyperliquid lists: a perpetual (`BTC`, `xyz:SP500`) or
@@ -835,7 +831,7 @@ mod tests {
     #[test]
     fn eastmoney_markets_are_imported_by_code_and_exchange() {
         let parsed = parse(
-            "EASTMONEY:600519.SH\nEASTMONEY:000001\nEASTMONEY:920185.bj\nEASTMONEY:000300.SH\nEASTMONEY:60051.SH\nEASTMONEY:600519.XX",
+            "EASTMONEY:600519.SH\nEASTMONEY:000001\nEASTMONEY:920185.bj\nEASTMONEY:000300.SH\nEASTMONEY:bk1222\nEASTMONEY:60051.SH\nEASTMONEY:600519.XX",
         );
         assert_eq!(
             instruments(&parsed),
@@ -844,6 +840,7 @@ mod tests {
                 ("EASTMONEY", "000001.SZ"),
                 ("EASTMONEY", "920185.BJ"),
                 ("EASTMONEY", "000300.SH"),
+                ("EASTMONEY", "BK1222"),
             ]
             .map(|(a, b)| (a.to_owned(), b.to_owned()))
         );

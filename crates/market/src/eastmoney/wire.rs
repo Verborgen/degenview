@@ -3,8 +3,9 @@
 //! A kline row is a comma-separated string `time,open,close,high,low,volume[,amount]`; intraday
 //! times are the bar's end on the Shanghai clock (`2026-12-21 09:31` for the first minute of a
 //! day), daily times the trading date (`2026-12-21`). Volumes are in lots (100 shares), prices
-//! in yuan. Quote prices and previous closes are integers scaled by `f1` decimal places (`f2`
-//! and `f18`), with a stock's or index's two and a fund's three.
+//! in yuan (an index or a sector board in points). Quote prices and previous closes are integers
+//! scaled by `f1` decimal places (`f2` and `f18`), with a stock's or index's two and a fund's
+//! three.
 
 use crate::error::{ErrorKind, ProviderError};
 use crate::ports::http::{Http, Request};
@@ -48,11 +49,14 @@ pub(super) fn get(http: &dyn Http, url: &str) -> Result<String, ProviderError> {
     )
 }
 
-/// Eastmoney's `secid` for a market written `600519.SH`, `000001.SZ` or `920185.BJ`: its market
-/// number (1 Shanghai, 0 Shenzhen and Beijing) and its six-digit code, `1.600519`. `None` for
-/// text that names none of the three exchanges.
+/// Eastmoney's `secid` for a market written `600519.SH`, `000001.SZ`, `920185.BJ` or `BK1222`:
+/// its market number (1 Shanghai, 0 Shenzhen and Beijing, 90 sector boards) and its code,
+/// `1.600519` and `90.BK1222`. `None` for text that names none of them.
 pub(super) fn secid(id: &str) -> Option<String> {
     let canonical = grammar::eastmoney::canonical(id);
+    if grammar::eastmoney::is_board(&canonical) {
+        return Some(format!("90.{canonical}"));
+    }
     let (code, exchange) = canonical.split_once('.')?;
     if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
@@ -67,8 +71,11 @@ pub(super) fn secid(id: &str) -> Option<String> {
 
 /// The market a quote row names, written as this venue's ids are: `600519.SH`, `000001.SZ`,
 /// `920185.BJ` (a Beijing share or index, whose market number is 0 like Shenzhen's),
-/// `399001.SZ`, `899050.BJ`.
+/// `399001.SZ`, `899050.BJ`, or a sector board `BK1222` (market number 90).
 pub(super) fn symbol_of(market: i64, code: &str) -> Option<String> {
+    if market == 90 {
+        return grammar::eastmoney::is_board(code).then(|| code.to_uppercase());
+    }
     if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }

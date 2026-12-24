@@ -62,6 +62,16 @@ fn stub_search(source: DataSource, query: &str) -> Result<Vec<SearchResult>, Pro
             SearchResult::new(Alpaca, "SPY — SPDR S&P 500 ETF Trust", "SPY").fund(true),
             SearchResult::new(Alpaca, "SPYG — Spyglass Corp.", "SPYG"),
         ]),
+        (DataSource::Eastmoney, "600519") => Ok(vec![SearchResult::new(
+            DataSource::Eastmoney,
+            "600519.SH — 贵州茅台",
+            "600519.SH",
+        )]),
+        (DataSource::Eastmoney, "bk1222") => Ok(vec![SearchResult::new(
+            DataSource::Eastmoney,
+            "BK1222 — 影视院线",
+            "BK1222",
+        )]),
         (Binance, "eth") => Ok(vec![
             pair(Binance, "ETHUSDT", "ETH", "USDT"),
             pair(Binance, "ETHBTC", "ETH", "BTC"),
@@ -620,7 +630,8 @@ fn tab_walks_the_market_tabs_and_each_narrows_the_list() {
     rig.key(Key::Tab, Modifiers::NONE);
     rig.settle();
     assert_eq!(rig.picker.scope, Scope::Stocks);
-    assert_eq!(rig.names(), ["BTC — Grayscale Bitcoin Mini Trust"]);
+    // The Stocks tab searches Eastmoney, which has no BTC.
+    assert!(rig.names().is_empty());
     rig.key(Key::Tab, Modifiers::NONE);
     rig.settle();
     assert_eq!(rig.picker.scope, Scope::Etfs);
@@ -900,6 +911,33 @@ fn a_venue_narrows_the_list_to_one_exchange() {
 }
 
 #[test]
+fn the_stocks_tab_searches_eastmoney_until_another_venue_is_chosen() {
+    let mut rig = Rig::new(1100.0, "600519");
+    rig.picker.set_scope(Scope::Stocks);
+    rig.settle();
+    assert_eq!(rig.picker.lookup().venue, Some(DataSource::Eastmoney));
+    assert_eq!(rig.names(), ["600519.SH — 贵州茅台"]);
+    // A sector board is an index, and is listed beside the shares on this tab too.
+    rig.picker.query.clear();
+    rig.type_text("bk1222");
+    assert_eq!(rig.names(), ["BK1222 — 影视院线"]);
+    // Another venue can still be chosen from the pull-down.
+    rig.picker.set_venue(Some(DataSource::Alpaca));
+    rig.settle();
+    assert_eq!(rig.picker.lookup().venue, Some(DataSource::Alpaca));
+    // "All venues" puts every stock venue back in the search.
+    rig.picker.query.clear();
+    rig.type_text("aapl");
+    assert_eq!(rig.names(), ["AAPL — Apple Inc."]);
+    rig.picker.set_venue(None);
+    assert_eq!(rig.picker.lookup().venue, None);
+    // Going back to the tab starts again from Eastmoney.
+    rig.picker.set_scope(Scope::All);
+    rig.picker.set_scope(Scope::Stocks);
+    assert_eq!(rig.picker.lookup().venue, Some(DataSource::Eastmoney));
+}
+
+#[test]
 fn a_stock_needs_an_alpaca_key_before_it_opens() {
     let mut rig = Rig::new(1100.0, "aapl");
     // Tests run with no key saved.
@@ -968,7 +1006,7 @@ fn a_missing_oanda_login_prompts_only_where_oanda_is_the_venue() {
     let shown = texts(&mut rig);
     assert!(
         shown.iter().any(|text| text
-            == "Nothing matches “zzz”. Searched: Binance, Coinbase, OKX, Kraken, Bybit, Bitget, KuCoin, Gate.io, MEXC, Bitvavo, Bitstamp, Bitpanda, Robinhood, Hyperliquid, CRYPTOCAP, DEXScreener, CoinGecko, Alpaca, Yahoo Finance, Vietcap, Moscow Exchange, Tiingo, Oanda, biquote, and Deriv."),
+            == "Nothing matches “zzz”. Searched: Binance, Coinbase, OKX, Kraken, Bybit, Bitget, KuCoin, Gate.io, MEXC, Bitvavo, Bitstamp, Bitpanda, Robinhood, Hyperliquid, CRYPTOCAP, DEXScreener, CoinGecko, Alpaca, Yahoo Finance, Vietcap, Moscow Exchange, Eastmoney, Tiingo, Oanda, biquote, and Deriv."),
         "{shown:?}"
     );
     assert!(
@@ -1109,6 +1147,7 @@ fn a_fund_is_listed_on_the_etfs_tab_and_on_all_but_not_among_the_stocks() {
         ["SPY — SPDR S&P 500 ETF Trust", "SPYG — Spyglass Corp."]
     );
     rig.picker.set_scope(Scope::Stocks);
+    rig.picker.set_venue(Some(DataSource::Alpaca));
     rig.settle();
     assert_eq!(rig.names(), ["SPYG — Spyglass Corp."]);
     rig.picker.set_scope(Scope::Etfs);
@@ -1296,6 +1335,7 @@ fn an_empty_box_lists_the_recent_picks_in_scope() {
     assert_eq!(rig.heads(), ["Recent"]);
     // Nothing recent in this scope: the popular stocks stand in.
     rig.picker.set_scope(Scope::Stocks);
+    rig.picker.set_venue(Some(DataSource::Yahoo));
     assert_eq!(rig.heads(), ["Popular"]);
     assert_eq!(rig.names()[0], "AAPL");
 }
@@ -1773,6 +1813,7 @@ fn the_watchlist_footer_names_the_market_the_return_key_adds() {
         "{shown:?}"
     );
     rig.picker.set_scope(Scope::Stocks);
+    rig.picker.set_venue(Some(DataSource::Alpaca));
     rig.picker.query.clear();
     rig.type_text("aapl");
     let shown = texts(&mut rig);
@@ -1943,7 +1984,7 @@ fn a_venue_nothing_serves_is_named_and_the_symbol_searched_everywhere() {
     let shown = texts(&mut rig);
     assert!(
         shown.iter().any(|text| text
-            == "POLONIEX isn't supported. Searched: Binance, Coinbase, OKX, Kraken, Bybit, Bitget, KuCoin, Gate.io, MEXC, Bitvavo, Bitstamp, Bitpanda, Robinhood, Hyperliquid, CRYPTOCAP, DEXScreener, CoinGecko, Alpaca, Yahoo Finance, Vietcap, Moscow Exchange, Tiingo, Oanda, biquote, and Deriv."),
+            == "POLONIEX isn't supported. Searched: Binance, Coinbase, OKX, Kraken, Bybit, Bitget, KuCoin, Gate.io, MEXC, Bitvavo, Bitstamp, Bitpanda, Robinhood, Hyperliquid, CRYPTOCAP, DEXScreener, CoinGecko, Alpaca, Yahoo Finance, Vietcap, Moscow Exchange, Eastmoney, Tiingo, Oanda, biquote, and Deriv."),
         "{shown:?}"
     );
     assert!(
@@ -1960,7 +2001,7 @@ fn a_plain_miss_lists_the_venues_that_were_searched() {
     let shown = texts(&mut rig);
     assert!(
         shown.iter().any(|text| text
-            == "Nothing matches “zzz”. Searched: Binance, Coinbase, OKX, Kraken, Bybit, Bitget, KuCoin, Gate.io, MEXC, Bitvavo, Bitstamp, Bitpanda, Robinhood, Hyperliquid, CRYPTOCAP, DEXScreener, CoinGecko, Alpaca, Yahoo Finance, Vietcap, Moscow Exchange, Tiingo, Oanda, biquote, and Deriv."),
+            == "Nothing matches “zzz”. Searched: Binance, Coinbase, OKX, Kraken, Bybit, Bitget, KuCoin, Gate.io, MEXC, Bitvavo, Bitstamp, Bitpanda, Robinhood, Hyperliquid, CRYPTOCAP, DEXScreener, CoinGecko, Alpaca, Yahoo Finance, Vietcap, Moscow Exchange, Eastmoney, Tiingo, Oanda, biquote, and Deriv."),
         "{shown:?}"
     );
     rig.picker.set_venue(Some(DataSource::Coinbase));

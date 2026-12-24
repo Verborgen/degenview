@@ -1,5 +1,5 @@
-//! Eastmoney (东方财富) for the Shanghai, Shenzhen and Beijing exchanges' A shares and indices,
-//! with no key. Candles come from the public kline API (`push2his.eastmoney.com`, cut on the
+//! Eastmoney (东方财富) for the Shanghai, Shenzhen and Beijing exchanges' A shares and indices
+//! and Eastmoney's own sector boards (`BK1222`), with no key. Candles come from the public kline API (`push2his.eastmoney.com`, cut on the
 //! Shanghai clock), search from the suggest service (`searchapi.eastmoney.com`), and watchlist
 //! prices from the batched list endpoint (`push2.eastmoney.com`). When the kline endpoint is
 //! unavailable (HTTP 5xx or a dropped connection), candles fall back to Tencent's public kline

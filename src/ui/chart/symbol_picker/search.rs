@@ -203,7 +203,11 @@ impl Scope {
         self.includes(result.source)
             && match self {
                 Self::Indices => result.source.is_index(&result.full_symbol),
-                Self::Stocks => result.source.is_stock(&result.full_symbol) && !result.etf,
+                // Eastmoney's sector boards are listed beside its shares: the Stocks tab is
+                // where its A-share markets are searched.
+                Self::Stocks => (result.source.is_stock(&result.full_symbol)
+                    || result.source.is_eastmoney_board(&result.full_symbol))
+                    && !result.etf,
                 Self::Etfs => result.source.is_stock(&result.full_symbol) && result.etf,
                 // What the Options tab searches for is what a contract is on: a share or a fund.
                 Self::Options => result.source.is_us_stock(&result.full_symbol),
@@ -933,6 +937,32 @@ mod tests {
         assert_eq!(synthetic.len(), 52);
         assert!(synthetic.iter().all(|hit| Scope::Indices.shows(hit)));
         assert!(synthetic.iter().all(|hit| !Scope::Crypto.shows(hit)));
+    }
+
+    #[test]
+    fn an_eastmoney_sector_board_is_a_board_and_reads_as_an_index() {
+        let board = SearchResult::new(DataSource::Eastmoney, "BK1222 — 影视院线", "BK1222");
+        assert!(DataSource::Eastmoney.is_eastmoney_board(&board.full_symbol));
+        assert!(DataSource::Eastmoney.is_index(&board.full_symbol));
+        assert!(!DataSource::Eastmoney.is_stock(&board.full_symbol));
+        for (scope, shown) in [
+            (Scope::All, true),
+            (Scope::Stocks, true),
+            (Scope::Indices, true),
+            (Scope::Etfs, false),
+            (Scope::Crypto, false),
+            (Scope::Forex, false),
+            (Scope::Futures, false),
+            (Scope::Watchlists, true),
+        ] {
+            assert_eq!(scope.shows(&board), shown, "{scope:?}");
+        }
+        assert_eq!(hit_kind(&board), tr!("Index"));
+        // An A share is still a stock, on the Stocks tab, and not a board.
+        let share = SearchResult::new(DataSource::Eastmoney, "600519.SH — 贵州茅台", "600519.SH");
+        assert!(!DataSource::Eastmoney.is_eastmoney_board(&share.full_symbol));
+        assert!(!DataSource::Eastmoney.is_index(&share.full_symbol));
+        assert!(Scope::Stocks.shows(&share) && !Scope::Indices.shows(&share));
     }
 
     #[test]

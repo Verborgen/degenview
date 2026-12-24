@@ -1,14 +1,14 @@
 //! Symbol search: `searchapi.eastmoney.com/api/suggest/get?input=…&type=14` answers a
 //! `QuotationCodeTable` of codes by ticker, company name or pinyin initials (`gzmt` for
 //! 贵州茅台), in its own relevance order. Only the Shanghai, Shenzhen and Beijing exchanges'
-//! A shares (`沪A`, `深A`, `科创板`, `京A`) and indices (`指数`) are kept: the table also carries
-//! Hong Kong and overseas listings, B shares, funds, bonds and sectors, none of which this venue
-//! charts.
+//! A shares (`沪A`, `深A`, `科创板`, `京A`), their indices (`指数`) and Eastmoney's own sector
+//! boards (`板块`, `BK1222` 影视院线) are kept: the table also carries Hong Kong and overseas
+//! listings, B shares, funds and bonds, none of which this venue charts.
 //!
-//! The table's `QuoteID` is Eastmoney's market number and code (`1.600519`, `0.000001`); a
-//! Beijing share or index shares market number 0 with Shenzhen and is told by its code (`4…`,
-//! `8…`, `9…`, `899…`). Each hit's market is written `600519.SH`, `000001.SZ`, `920185.BJ` and
-//! its label appends the company or index name.
+//! The table's `QuoteID` is Eastmoney's market number and code (`1.600519`, `0.000001`,
+//! `90.BK1222`); a Beijing share or index shares market number 0 with Shenzhen and is told by its
+//! code (`4…`, `8…`, `9…`, `899…`). Each hit's market is written `600519.SH`, `000001.SZ`,
+//! `920185.BJ` or `BK1222` and its label appends the company, index or sector name.
 
 use super::Eastmoney;
 use super::wire::{SearchRow, SEARCH_URL, SEARCH_TOKEN, get, parse_search, secid};
@@ -35,8 +35,9 @@ impl SymbolSearch for Eastmoney {
 }
 
 impl Eastmoney {
-    /// The company and exchange of the A share `ticker` names, for a chart's header. `None` for
-    /// an index, another venue's ticker, or one the suggest service does not find.
+    /// The company and exchange of the A share `ticker` names, or the name of the sector board
+    /// it names, for a chart's header. `None` for an exchange index, another venue's ticker, or
+    /// one the suggest service does not find.
     pub fn stock_listing(&self, ticker: &str) -> Result<Option<StockListing>, ProviderError> {
         let ticker = ticker.trim();
         if ticker.is_empty() {
@@ -46,41 +47,46 @@ impl Eastmoney {
         if !grammar::eastmoney::is_known(&canonical) {
             return Ok(None);
         }
-        let exchange = canonical
-            .split_once('.')
-            .map(|(_, exchange)| match exchange {
-                "SH" => "SSE",
-                "SZ" => "SZSE",
-                _ => "BSE",
-            })
-            .unwrap_or("SSE");
+        let board = grammar::eastmoney::is_board(&canonical);
+        let exchange = (!board).then(|| {
+            let exchange = canonical
+                .split_once('.')
+                .map(|(_, exchange)| match exchange {
+                    "SH" => "SSE",
+                    "SZ" => "SZSE",
+                    _ => "BSE",
+                })
+                .unwrap_or("SSE");
+            exchange.to_owned()
+        });
         let rows = self.suggest(&canonical)?;
         for row in rows {
             let Some((symbol, is_index)) = classify(&row) else {
                 continue;
             };
-            if symbol.eq_ignore_ascii_case(&canonical) && !is_index {
+            if symbol.eq_ignore_ascii_case(&canonical) && (board || !is_index) {
                 let company = row.name.trim();
                 if company.is_empty() {
                     return Ok(None);
                 }
                 return Ok(Some(StockListing {
                     company: company.to_owned(),
-                    exchange: Some(exchange.to_owned()),
+                    exchange,
                 }));
             }
         }
         Ok(None)
     }
 
-    /// Asks the suggest service about `query`, by its six-digit code when `query` names a market
-    /// of this venue (`600519.SH`, `sh600519` and `600519` all search `600519`).
+    /// Asks the suggest service about `query`, by its code when `query` names a market of this
+    /// venue (`600519.SH`, `sh600519` and `600519` all search `600519`; `BK1222` searches
+    /// `BK1222`).
     fn suggest(&self, query: &str) -> Result<Vec<SearchRow>, ProviderError> {
         let canonical = grammar::eastmoney::canonical(query);
         let input = if grammar::eastmoney::is_known(&canonical) {
             canonical
                 .split_once('.')
-                .map_or(query, |(code, _)| code)
+                .map_or(canonical.as_str(), |(code, _)| code)
                 .to_owned()
         } else {
             query.to_owned()
@@ -116,14 +122,30 @@ fn hits_from(rows: Vec<SearchRow>) -> Vec<SearchResult> {
     hits
 }
 
-/// The market a search row names, as `(600519.SH, is_index)`, for an A share or an index of the
-/// Shanghai, Shenzhen or Beijing exchanges; `None` for every other security (B shares, funds,
-/// bonds, Hong Kong and overseas listings, sectors).
+/// The market a search row names, as `(600519.SH, is_index)` or `(BK1222, is_index)`, for an
+/// A share, an index of the Shanghai, Shenzhen or Beijing exchanges or an Eastmoney sector
+/// board; `None` for every other security (B shares, funds, bonds, Hong Kong and overseas
+/// listings).
 pub(super) fn classify(row: &SearchRow) -> Option<(String, bool)> {
-    // Only the two mainland quote markets; Hong Kong (116), sector boards (90), over-the-counter
-    // funds (150) and foreign markets carry other numbers.
     let (market, id_code) = row.quote_id.split_once('.')?;
     let market: i64 = market.parse().ok()?;
+    let type_name = row.security_type_name.trim();
+    let security_type = row.security_type.trim();
+    // Eastmoney's sector boards (行业/概念/地域板块) quote in market 90, code `BK…`, type 板块 (9).
+    if market == 90 {
+        let code = row.code.as_str();
+        let is_board = grammar::eastmoney::is_board(code)
+            && id_code.eq_ignore_ascii_case(code)
+            && (type_name == "板块" || security_type == "9");
+        if !is_board {
+            return None;
+        }
+        let symbol = code.to_uppercase();
+        debug_assert!(secid(&symbol).is_some());
+        return Some((symbol, true));
+    }
+    // Only the two mainland quote markets; Hong Kong (116), over-the-counter funds (150) and
+    // foreign markets carry other numbers.
     if market != 0 && market != 1 {
         return None;
     }
@@ -134,8 +156,6 @@ pub(super) fn classify(row: &SearchRow) -> Option<(String, bool)> {
     {
         return None;
     }
-    let type_name = row.security_type_name.trim();
-    let security_type = row.security_type.trim();
     let is_index = type_name == "指数" || security_type == "5";
     let is_stock = matches!(type_name, "沪A" | "深A" | "科创板" | "京A")
         || matches!(security_type, "1" | "2" | "25" | "27");

@@ -42,6 +42,9 @@ fn markets_are_written_code_dot_exchange_and_reduced_to_eastmoney_secids() {
     assert_eq!(secid("sh600519").as_deref(), Some("1.600519"));
     assert_eq!(secid("000300.SH").as_deref(), Some("1.000300"));
     assert_eq!(secid("600519.SS").as_deref(), Some("1.600519"));
+    assert_eq!(secid("BK1222").as_deref(), Some("90.BK1222"));
+    assert_eq!(secid("bk1222").as_deref(), Some("90.BK1222"));
+    assert_eq!(secid("BK1222.SH"), None);
     assert_eq!(secid("USDJPY"), None);
     assert_eq!(secid("60051.SH"), None);
 }
@@ -54,6 +57,9 @@ fn a_quote_row_names_its_market_by_market_number_and_code() {
     assert_eq!(symbol_of(0, "920185").as_deref(), Some("920185.BJ"));
     assert_eq!(symbol_of(0, "830799").as_deref(), Some("830799.BJ"));
     assert_eq!(symbol_of(0, "899050").as_deref(), Some("899050.BJ"));
+    assert_eq!(symbol_of(90, "BK1222").as_deref(), Some("BK1222"));
+    assert_eq!(symbol_of(90, "600519"), None);
+    assert_eq!(symbol_of(1, "BK1222"), None);
     assert_eq!(symbol_of(2, "600519"), None);
 }
 
@@ -241,6 +247,27 @@ fn the_newest_intraday_page_asks_the_services_recent_window() {
     assert!(url.contains("klt=5"), "{url}");
 }
 
+const BOARD_DAILY: &str = r#"{"rc":0,"data":{"code":"BK1222","market":90,"name":"影视院线","decimal":2,"dktotal":2,"klines":[
+    "2026-12-23,4342.37,4332.46,4392.85,4313.10,10100042,5680000000.00",
+    "2026-12-24,4332.46,4397.79,4413.22,4309.13,9047808,5878775114.00"
+]}}"#;
+
+#[test]
+fn a_sector_board_is_charted_by_its_market_ninety_secid() {
+    let rig = Rig::new();
+    rig.http.on("kline/get", BOARD_DAILY);
+    let symbol = VenueSymbol::new(DataSource::Eastmoney, "bk1222");
+    let bars = venue(&rig)
+        .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::DAY_1, 2))
+        .expect("board candles");
+    assert_eq!(bars.len(), 2);
+    assert_eq!(bars[1].close, 4397.79);
+    assert_eq!(bars[1].open_time, shanghai_midnight(2026, 12, 24));
+    let url = &rig.http.urls()[0];
+    assert!(url.contains("secid=90.BK1222"), "{url}");
+    assert!(url.contains("klt=101"), "{url}");
+}
+
 const HOURS: &str = r#"{"rc":0,"data":{"code":"600519","market":1,"klines":[
     "2026-11-16 10:30,10.00,11.00,12.00,9.00,100",
     "2026-11-16 11:30,11.00,12.00,13.00,10.00,200",
@@ -287,10 +314,11 @@ fn a_rate_limited_kline_is_told_as_one() {
 
 // ---------------------------------------------------------------- quotes
 
-const QUOTES: &str = r#"{"rc":0,"data":{"total":3,"diff":[
+const QUOTES: &str = r#"{"rc":0,"data":{"total":4,"diff":[
     {"f1":2,"f2":150093,"f3":-101,"f4":-153,"f5":29174,"f6":4398782221,"f12":"600519","f13":1,"f14":"贵州茅台","f15":152650,"f16":149210,"f17":151717,"f18":151644,"f59":2,"f124":1797567600},
     {"f1":2,"f2":1123,"f3":25,"f4":3,"f5":100000,"f6":1123000,"f12":"000001","f13":0,"f14":"平安银行","f15":1130,"f16":1110,"f17":1120,"f18":1120,"f59":2,"f124":1797567600},
-    {"f1":2,"f2":"-","f3":"-","f4":"-","f5":0,"f6":0,"f12":"600000","f13":1,"f14":"浦发银行","f15":"-","f16":"-","f17":"-","f18":1000,"f124":1797567600}
+    {"f1":2,"f2":"-","f3":"-","f4":"-","f5":0,"f6":0,"f12":"600000","f13":1,"f14":"浦发银行","f15":"-","f16":"-","f17":"-","f18":1000,"f124":1797567600},
+    {"f1":2,"f2":339779,"f3":96,"f4":3225,"f5":9047808,"f6":5878775114,"f12":"BK1222","f13":90,"f14":"影视院线","f15":343022,"f16":334313,"f17":338945,"f18":336554,"f59":0,"f124":1798097997}
 ]}}"#;
 
 #[test]
@@ -304,6 +332,9 @@ fn quotes_are_scaled_by_their_decimal_column_and_fall_back_to_the_previous_close
     // A suspended share has no last price and quotes its previous close.
     assert_eq!(rows["600000.SH"].price, 10.0);
     assert_eq!(rows["600000.SH"].previous_close, Some(10.0));
+    // A sector board comes in market 90 and is kept as its own symbol.
+    assert_eq!(rows["BK1222"].price, 3397.79);
+    assert_eq!(rows["BK1222"].previous_close, Some(3365.54));
 }
 
 #[test]
@@ -405,6 +436,7 @@ const SEARCH: &str = r#"{"QuotationCodeTable":{"Data":[
     {"Code":"688981","Name":"中芯国际","PinYin":"ZXGJ","JYS":"23","Classify":"23","SecurityTypeName":"科创板","SecurityType":"25","MktNum":"1","QuoteID":"1.688981"},
     {"Code":"399001","Name":"深证成指","PinYin":"SZCZ","JYS":"5","Classify":"Index","SecurityTypeName":"指数","SecurityType":"5","MktNum":"0","QuoteID":"0.399001"},
     {"Code":"899050","Name":"北证50","PinYin":"BZ50","JYS":"34","Classify":"34","SecurityTypeName":"指数","SecurityType":"5","MktNum":"0","QuoteID":"0.899050"},
+    {"Code":"BK1222","Name":"影视院线","PinYin":"YSYX","JYS":"2","Classify":"BK","SecurityTypeName":"板块","SecurityType":"9","MktNum":"90","QuoteID":"90.BK1222"},
     {"Code":"900901","Name":"云赛B股","PinYin":"YSBG","JYS":"3","Classify":"BStock","SecurityTypeName":"沪B","SecurityType":"3","MktNum":"1","QuoteID":"1.900901"},
     {"Code":"200002","Name":"万科B","PinYin":"WKB","JYS":"7","Classify":"BStock","SecurityTypeName":"深B","SecurityType":"4","MktNum":"0","QuoteID":"0.200002"},
     {"Code":"512100","Name":"中证1000ETF南方","PinYin":"ZZ1000ETFNF","JYS":"9","Classify":"Fund","SecurityTypeName":"基金","SecurityType":"8","MktNum":"1","QuoteID":"1.512100"},
@@ -435,6 +467,7 @@ fn only_mainland_a_shares_and_indices_survive_the_search_filter() {
             ("688981.SH".to_owned(), false),
             ("399001.SZ".to_owned(), true),
             ("899050.BJ".to_owned(), true),
+            ("BK1222".to_owned(), true),
             ("600519.SH".to_owned(), false),
         ],
         "B shares, the fund, Hong Kong and the Korean listing are dropped"
@@ -459,6 +492,7 @@ fn a_search_lists_each_market_once_with_its_name_in_the_service_order() {
             "688981.SH — 中芯国际",
             "399001.SZ — 深证成指",
             "899050.BJ — 北证50",
+            "BK1222 — 影视院线",
         ],
         "the service's order stands; the duplicate 600519 row is dropped"
     );
@@ -467,6 +501,22 @@ fn a_search_lists_each_market_once_with_its_name_in_the_service_order() {
     assert!(url.contains("type=14"), "{url}");
     assert!(url.contains("token=D43BF722C8E33BDC906FB84D85E326E8"), "{url}");
     assert!(url.contains("count=30"), "{url}");
+}
+
+#[test]
+fn a_search_for_a_board_code_asks_by_the_board_code() {
+    let rig = Rig::new();
+    rig.http.on("searchapi.eastmoney.com", SEARCH);
+    let found = venue(&rig)
+        .search_tickers("bk1222")
+        .expect("board search");
+    let hit = found
+        .hits
+        .iter()
+        .find(|hit| hit.full_symbol == "BK1222")
+        .expect("the board is listed");
+    assert_eq!(hit.symbol, "BK1222 — 影视院线");
+    assert!(rig.http.urls()[0].contains("input=BK1222"), "{}", rig.http.urls()[0]);
 }
 
 #[test]
@@ -524,7 +574,7 @@ fn a_failed_or_malformed_search_is_an_error() {
 #[test]
 fn a_listing_names_a_share_and_its_exchange_but_not_an_index() {
     let rig = Rig::new();
-    for _ in 0..4 {
+    for _ in 0..5 {
         rig.http.on("searchapi.eastmoney.com", SEARCH);
     }
     let venue = venue(&rig);
@@ -541,6 +591,14 @@ fn a_listing_names_a_share_and_its_exchange_but_not_an_index() {
         .expect("a share");
     assert_eq!(listing.company, "贝特瑞");
     assert_eq!(listing.exchange.as_deref(), Some("BSE"));
+
+    // A sector board has a name but no exchange to name.
+    let listing = venue
+        .stock_listing("bk1222")
+        .expect("listing")
+        .expect("a sector board");
+    assert_eq!(listing.company, "影视院线");
+    assert_eq!(listing.exchange, None);
 
     assert!(venue.stock_listing("000300.SH").expect("index").is_none());
     assert!(venue.stock_listing("NOTAMARKET").expect("bad").is_none());
