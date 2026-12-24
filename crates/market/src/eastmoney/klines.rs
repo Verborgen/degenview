@@ -13,6 +13,7 @@
 //! rather than its open), so they fold from days on the venue's grid.
 
 use super::fallback;
+use super::ths;
 use super::wire::{KLINE_URL, day_key, get, local_day, parse_klines, secid};
 use super::Eastmoney;
 use crate::candles::normalize;
@@ -113,27 +114,77 @@ impl KlineEndpoint for Klines<'_> {
         );
         let body = match get(self.http, &url) {
             Ok(body) => body,
-            Err(error) if matches!(error.kind, ErrorKind::Transport(_)) => {
-                if self.fallback && fallback::supports(id, base) {
-                    if let Ok(candles) =
-                        fallback::fetch(self.http, id, base, limit, before)
+            Err(error) => {
+                if self.fallback {
+                    if let Some(candles) =
+                        backup_candles(self.http, id, base, limit, before, now)
                     {
                         return Ok(candles);
                     }
                 }
                 return Err(error);
             }
-            Err(error) => return Err(error),
         };
-        let mut candles = normalize(parse_klines(&body, base)?);
+        let mut candles = match parse_klines(&body, base) {
+            Ok(rows) => normalize(rows),
+            Err(error) => {
+                if self.fallback {
+                    if let Some(candles) =
+                        backup_candles(self.http, id, base, limit, before, now)
+                    {
+                        return Ok(candles);
+                    }
+                }
+                return Err(error);
+            }
+        };
         if let Some(before) = before {
             candles.retain(|candle| candle.open_time < before);
         }
         if candles.len() > limit {
             candles.drain(..candles.len() - limit);
         }
+        // Eastmoney can answer with fewer rows than it holds while it throttles. A page that
+        // comes back short is either the listing or such a cut; a backup holding more bars for the
+        // same cursor settles it — a listing ends there in every source.
+        if self.fallback && candles.len() < limit {
+            if let Some(alternative) = backup_candles(self.http, id, base, limit, before, now) {
+                if alternative.len() > candles.len() {
+                    candles = alternative;
+                }
+            }
+        }
         Ok(candles)
     }
+}
+
+/// The backup chain behind Eastmoney: Tencent's public kline (three rotating hosts, daily history
+/// walked back to the listing), then 同花顺's daily series. `None` when neither has anything to
+/// add: no supported market, or Tencent answered that no bar exists that old.
+fn backup_candles(
+    http: &dyn Http,
+    id: &str,
+    base: Timeframe,
+    limit: usize,
+    before: Option<i64>,
+    now_ms: i64,
+) -> Option<Vec<Kline>> {
+    if fallback::supports(id, base) {
+        match fallback::fetch(http, id, base, limit, before, now_ms) {
+            Ok(candles) if !candles.is_empty() => return Some(candles),
+            // Tencent answered and has nothing older: the listing is here or before it.
+            Ok(_) => return None,
+            Err(_) => {}
+        }
+    }
+    if ths::supports(id, base) {
+        if let Ok(candles) = ths::fetch(http, id, base, limit, before) {
+            if !candles.is_empty() {
+                return Some(candles);
+            }
+        }
+    }
+    None
 }
 
 impl CandleSource for Eastmoney {

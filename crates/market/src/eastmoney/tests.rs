@@ -681,6 +681,216 @@ fn when_eastmoney_kline_is_down_intraday_candles_fall_back_to_tencent() {
     );
 }
 
+// ---------------------------------------------------------------- backup sources
+
+/// A Tencent `newfqkline/get` body of `count` daily bars ending on `last_day` (inclusive), one
+/// calendar day per bar, prices 10.00/10.50/10.80/9.90 and volume 1000 lots.
+fn tencent_daily_page(symbol: &str, last_day: i64, count: usize) -> String {
+    let rows: Vec<String> = (0..count)
+        .map(|offset| {
+            let key = day_key(last_day - count as i64 + 1 + offset as i64);
+            let date = format!("{}-{}-{}", &key[0..4], &key[4..6], &key[6..8]);
+            format!(r#"["{date}","10.00","10.50","10.80","9.90","1000.00",{{}}]"#)
+        })
+        .collect();
+    format!(
+        r#"{{"code":0,"data":{{"{symbol}":{{"day":[{}]}}}}}}"#,
+        rows.join(",")
+    )
+}
+
+#[test]
+fn tencent_daily_history_is_walked_back_piece_by_piece_to_the_listing() {
+    let rig = rig_after_fixtures();
+    rig.http.fail(
+        "push2his.eastmoney.com",
+        crate::ports::http::Error::Status(503),
+    );
+    let last_day = days_from_civil(2026, 12, 24);
+    let newest = tencent_daily_page("sz300133", last_day, 640);
+    let older = tencent_daily_page("sz300133", last_day - 640, 20);
+    rig.http.on("ifzq.gtimg.cn", &newest);
+    rig.http.on("ifzq.gtimg.cn", &older);
+
+    let symbol = VenueSymbol::new(DataSource::Eastmoney, "300133.SZ");
+    let now = shanghai_midnight(2026, 12, 25) + 12 * HOUR_MS;
+    let bars = super::fallback::fetch(rig.http.as_ref(), symbol.as_str(), Timeframe::DAY_1, 660, None, now)
+        .expect("full tencent history");
+    assert_eq!(bars.len(), 660);
+    assert_eq!(bars[0].open_time, shanghai_midnight(2025, 3, 5));
+    assert_eq!(bars[659].open_time, shanghai_midnight(2026, 12, 24));
+    assert!(
+        bars.windows(2).all(|pair| pair[0].open_time < pair[1].open_time),
+        "oldest first, no repeats"
+    );
+    let urls = rig.http.urls();
+    assert_eq!(urls.len(), 2, "{urls:?}");
+    assert!(
+        urls[0].contains("newfqkline/get?param=sz300133,day,,2026-12-25,640,"),
+        "{}",
+        urls[0]
+    );
+    assert!(
+        urls[1].contains("newfqkline/get?param=sz300133,day,,2025-03-24,20,"),
+        "{}",
+        urls[1]
+    );
+}
+
+#[test]
+fn tencent_rotates_hosts_when_the_first_answers_without_data() {
+    let rig = rig_after_fixtures();
+    rig.http.fail(
+        "push2his.eastmoney.com",
+        crate::ports::http::Error::Status(503),
+    );
+    rig.http
+        .on("https://ifzq.gtimg.cn/", r#"{"code":0,"msg":"param error","data":[]}"#);
+    let last_day = days_from_civil(2026, 12, 24);
+    rig.http.on(
+        "proxy.finance.qq.com",
+        &tencent_daily_page("sz300133", last_day, 1),
+    );
+
+    let symbol = VenueSymbol::new(DataSource::Eastmoney, "300133.SZ");
+    let bars = venue(&rig)
+        .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::DAY_1, 1))
+        .expect("second host answers");
+    assert_eq!(bars.len(), 1);
+    assert_eq!(bars[0].close, 10.50);
+    let urls = rig.http.urls();
+    assert!(urls[1].starts_with("https://ifzq.gtimg.cn/"), "{urls:?}");
+    assert!(
+        urls[2].starts_with("https://proxy.finance.qq.com/ifzqgtimg/appstock/"),
+        "{urls:?}"
+    );
+    assert_eq!(urls.len(), 3, "the working host ends the rotation: {urls:?}");
+}
+
+#[test]
+fn a_star_share_daily_volume_is_already_in_shares() {
+    let rig = rig_after_fixtures();
+    rig.http.fail(
+        "push2his.eastmoney.com",
+        crate::ports::http::Error::Status(503),
+    );
+    rig.http.on(
+        "ifzq.gtimg.cn",
+        r#"{"code":0,"data":{"sh688981":{"day":[["2026-12-24","93.81","95.09","96.00","92.50","99212745.00",{}]]}}}"#,
+    );
+    let symbol = VenueSymbol::new(DataSource::Eastmoney, "688981.SH");
+    let bars = venue(&rig)
+        .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::DAY_1, 1))
+        .expect("star fallback");
+    assert_eq!(bars.len(), 1);
+    assert_eq!(bars[0].volume, 99_212_745.0, "not scaled again");
+}
+
+#[test]
+fn a_short_eastmoney_page_is_completed_from_the_backup() {
+    let rig = rig_after_fixtures();
+    rig.http.on(
+        "kline/get",
+        r#"{"rc":0,"data":{"code":"600519","market":1,"klines":[
+            "2026-12-18,1517.17,1500.93,1526.50,1492.10,29174,4398782221.00"
+        ]}}"#,
+    );
+    rig.http.on(
+        "ifzq.gtimg.cn",
+        r#"{"code":0,"data":{"sh600519":{"day":[
+            ["2026-12-18","1517.17","1500.93","1526.50","1492.10","29174.00",{}],
+            ["2026-12-21","1505.00","1520.00","1525.00","1500.00","31000.00",{}]
+        ]}}}"#,
+    );
+    let symbol = VenueSymbol::new(DataSource::Eastmoney, "600519.SH");
+    let bars = venue(&rig)
+        .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::DAY_1, 2))
+        .expect("short answer filled");
+    assert_eq!(bars.len(), 2, "both rows, not Eastmoney's throttled one");
+    assert_eq!(bars[1].close, 1520.0);
+    let urls = rig.http.urls();
+    assert!(urls[0].contains("push2his.eastmoney.com"), "{urls:?}");
+    assert!(urls[1].contains("newfqkline/get"), "{urls:?}");
+}
+
+const THS_RECENT_600519: &str = concat!(
+    r#"quotebridge_v6_line_hs_600519_01_last({"data":""#,
+    "20261218,1500.00,1510.00,1490.00,1505.00,5000000,7500000000.00,0.4,,,0;",
+    "20261224,1520.00,1530.00,1510.00,1526.75,4800000,7300000000.00,0.3,,,0",
+    r#"","year":{"2025":2,"2026":2}})"#
+);
+
+#[test]
+fn when_eastmoney_and_tencent_are_down_ths_serves_daily_candles() {
+    super::ths::clear_cache();
+    let rig = rig_after_fixtures();
+    rig.http.fail(
+        "push2his.eastmoney.com",
+        crate::ports::http::Error::Status(503),
+    );
+    rig.http.on("d.10jqka.com.cn", THS_RECENT_600519);
+    let symbol = VenueSymbol::new(DataSource::Eastmoney, "600519.SH");
+    let bars = venue(&rig)
+        .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::DAY_1, 2))
+        .expect("ths fallback");
+    assert_eq!(bars.len(), 2);
+    assert_eq!(bars[0].open_time, shanghai_midnight(2026, 12, 18));
+    assert_eq!(bars[1].open_time, shanghai_midnight(2026, 12, 24));
+    assert_eq!(bars[1].close, 1526.75);
+    assert_eq!(bars[1].volume, 4_800_000.0, "ths volume is already in shares");
+    let urls = rig.http.urls();
+    assert_eq!(urls.len(), 5, "eastmoney, three tencent hosts, then ths: {urls:?}");
+    assert!(
+        urls[4].ends_with("https://d.10jqka.com.cn/v6/line/hs_600519/01/last.js"),
+        "{}",
+        urls[4]
+    );
+}
+
+#[test]
+fn ths_older_years_are_fetched_only_as_far_as_the_request_needs() {
+    super::ths::clear_cache();
+    let rig = rig_after_fixtures();
+    rig.http.fail(
+        "push2his.eastmoney.com",
+        crate::ports::http::Error::Status(503),
+    );
+    rig.http.on(
+        "hs_600519/01/last.js",
+        concat!(
+            r#"quotebridge_v6_line_hs_600519_01_last({"data":""#,
+            "20261218,1500.00,1510.00,1490.00,1505.00,5000000,7500000000.00,0.4,,,0;",
+            "20261224,1520.00,1530.00,1510.00,1526.75,4800000,7300000000.00,0.3,,,0",
+            r#"","year":{"2025":2,"2026":2}})"#
+        ),
+    );
+    rig.http.on(
+        "hs_600519/01/2026.js",
+        concat!(
+            r#"quotebridge_v6_line_hs_600519_01_2026({"data":""#,
+            "20260105,1400.00,1420.00,1390.00,1410.00,4200000,5900000000.00,0.35,,,0;",
+            "20261224,1520.00,1530.00,1510.00,1526.75,4800000,7300000000.00,0.3,,,0",
+            r#""})"#
+        ),
+    );
+    let symbol = VenueSymbol::new(DataSource::Eastmoney, "600519.SH");
+    let bars = venue(&rig)
+        .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::DAY_1, 3))
+        .expect("older ths row");
+    assert_eq!(bars.len(), 3);
+    assert_eq!(bars[0].open_time, shanghai_midnight(2026, 1, 5));
+    assert_eq!(bars[0].close, 1410.0);
+    let urls = rig.http.urls();
+    assert!(
+        urls.iter().any(|url| url.ends_with("/01/2026.js")),
+        "{urls:?}"
+    );
+    assert!(
+        urls.iter().all(|url| !url.ends_with("/01/2025.js")),
+        "the request was already filled: {urls:?}"
+    );
+}
+
 // ---------------------------------------------------------------- kept candles (the archive)
 
 /// A rig whose clock is past the fixture rows (noon in Shanghai on 2026-12-25), so a fill paging
