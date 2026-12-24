@@ -51,13 +51,42 @@ pub fn launch(store: SharedStore) {
         });
 }
 
-/// One look: downloads every Eastmoney market of the watchlist whose kept history is missing or
-/// stale, one at a time. `Err(())` when Eastmoney could not be reached, so the caller waits
-/// before trying again.
+/// One look: imports every watchlist sector board the Eastmoney desktop client has downloaded on
+/// this computer, then downloads every remaining Eastmoney market whose kept history is missing or
+/// stale, one at a time. `Err(())` when Eastmoney could not be reached, so the caller waits before
+/// trying again.
 fn fill_due(store: &SharedStore) -> Result<(), ()> {
     let archive = wiring::archive::shared();
-    for symbol in watchlist_symbols(store) {
-        if is_fresh(archive.as_ref(), &symbol) {
+    let symbols = watchlist_symbols(store);
+    let boards: Vec<String> = symbols
+        .iter()
+        .filter(|symbol| DataSource::Eastmoney.is_eastmoney_board(symbol))
+        .cloned()
+        .collect();
+    let locally_synced = if boards.is_empty() {
+        HashSet::new()
+    } else {
+        let report = crate::service::eastmoney_local::sync_boards(&boards, false);
+        // If the archive was emptied while the process kept its file fingerprint, the cached
+        // "already synced" answer would leave the board blank: force a re-read in that case.
+        let report = if report
+            .boards
+            .iter()
+            .any(|board| board.has_data() && !has_daily(archive.as_ref(), &board.symbol))
+        {
+            crate::service::eastmoney_local::sync_boards(&boards, true)
+        } else {
+            report
+        };
+        report
+            .boards
+            .into_iter()
+            .filter(|board| board.has_data())
+            .map(|board| board.symbol)
+            .collect::<HashSet<_>>()
+    };
+    for symbol in symbols {
+        if locally_synced.contains(&symbol) || is_fresh(archive.as_ref(), &symbol) {
             continue;
         }
         if wiring::venues().eastmoney.keep_history(&symbol).is_err() {
@@ -66,6 +95,19 @@ fn fill_due(store: &SharedStore) -> Result<(), ()> {
         std::thread::sleep(GAP);
     }
     Ok(())
+}
+
+/// Whether the archive holds any daily candles for `symbol`.
+fn has_daily(archive: &dyn CandleArchive, symbol: &str) -> bool {
+    let daily = Series {
+        source: DataSource::Eastmoney,
+        symbol: symbol.to_owned(),
+        length: Timeframe::DAY_1,
+    };
+    matches!(
+        archive.candles(&daily, i64::MIN, i64::MAX, 1),
+        Ok(candles) if !candles.is_empty()
+    )
 }
 
 /// The Eastmoney markets every watchlist holds, in order, each once. Portfolio cards are not

@@ -27218,3 +27218,30 @@ msgid "{count} second"
 msgid_plural "{count} seconds"
 msgstr[0] "{count} सेकंड"
 msgstr[1] "{count} सेकंड"
+
+msgid "Sync local Eastmoney data"
+msgstr "लोकल Eastmoney डेटा सिंक करें"
+
+msgid "Local Sync Failed"
+msgstr "लोकल सिंक विफल रहा"
+
+msgid "Eastmoney client data was not found. Download data in the Eastmoney client, then try again."
+msgstr "Eastmoney क्लाइंट का लोकल डेटा नहीं मिला। Eastmoney क्लाइंट में डेटा डाउनलोड करके फिर कोशिश करें।"
+
+msgid "Could not read the Eastmoney client data: {error}"
+msgstr "Eastmoney क्लाइंट डेटा पढ़ा नहीं जा सका: {error}"
+
+msgid "Could not save to the local candle archive: {error}"
+msgstr "लोकल कैंडल आर्काइव में सेव नहीं हो सका: {error}"
+
+msgid "Local Data Synced"
+msgstr "लोकल डेटा सिंक हो गया"
+
+msgid "Skipped files: {files}"
+msgstr "छोड़ी गई फ़ाइलें: {files}"
+
+msgid "Synced {symbols} symbols ({daily} daily candles, {series} minute series / {minutes} candles) and {boards} sector boards from local Eastmoney data."
+msgstr "लोकल Eastmoney डेटा से {symbols} सिंबल ({daily} दैनिक कैंडल, {series} मिनट सीरीज़ / {minutes} कैंडल) और {boards} सेक्टर बोर्ड सिंक किए गए।"
+
+msgid "Sector boards: 1m {one}, 5m {five}, 1D {daily}, 15m/30m/60m {folded}."
+msgstr "सेक्टर बोर्ड: 1m {one}, 5m {five}, 1D {daily}, 15m/30m/60m {folded}।"

@@ -72,11 +72,14 @@ pub enum WatchlistError {
     SaveFailed,
 }
 
-/// A refusal as the sidebar shows it: a short title and the sentence under it.
+/// What the sidebar has to say: a refusal, or the result of a completed action, as a short title
+/// and the sentence under it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WatchlistNotice {
     pub title: &'static str,
     pub message: String,
+    /// Drawn with the success glyph and tint instead of the warning one.
+    pub success: bool,
 }
 
 impl WatchlistNotice {
@@ -84,6 +87,15 @@ impl WatchlistNotice {
         Self {
             title,
             message: message.into(),
+            success: false,
+        }
+    }
+
+    pub fn success(title: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            title,
+            message: message.into(),
+            success: true,
         }
     }
 }

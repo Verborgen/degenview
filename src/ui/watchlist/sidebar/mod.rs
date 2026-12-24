@@ -153,6 +153,9 @@ pub enum WatchlistAction {
     Export {
         list: EntryId,
     },
+    /// Reads the Eastmoney desktop client's local files for the sector boards in the watchlists
+    /// and writes them into DegenView's candle archive.
+    SyncLocalBoards,
     CopyText(String),
     DismissError,
 }
@@ -248,6 +251,8 @@ pub struct WatchlistSidebarState {
     import_text: Option<String>,
     import_picker: Option<Pending<Result<Option<String>, String>>>,
     import_error: Option<String>,
+    /// A local Eastmoney board sync is running on a worker; the header button is disabled meanwhile.
+    local_sync_running: bool,
     shows_detail: bool,
     /// The fundamentals under the detail card.
     summary: SummaryState,
@@ -279,6 +284,7 @@ impl Default for WatchlistSidebarState {
             import_text: None,
             import_picker: None,
             import_error: None,
+            local_sync_running: false,
             shows_detail: Self::default_shows_detail(),
             summary: SummaryState::default(),
             detail_demand: None,
@@ -302,6 +308,12 @@ impl WatchlistSidebarState {
     /// [`WatchlistAction::ChooseImportFile`]; its text fills the sheet when it arrives.
     pub fn read_import_file(&mut self, job: Pending<Result<Option<String>, String>>) {
         self.import_picker = Some(job);
+    }
+
+    /// Marks the local Eastmoney board sync as running or finished, so the header button cannot
+    /// start a second one and the menu reflects the busy state.
+    pub fn set_local_sync_running(&mut self, running: bool) {
+        self.local_sync_running = running;
     }
 
     pub fn minimum_width(&self, lists: &[Watchlist]) -> f32 {

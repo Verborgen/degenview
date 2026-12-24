@@ -7,6 +7,7 @@ use crate::model::alert::AlertAsset;
 use crate::model::chart::events::new_york;
 use crate::model::watchlist::text::ImportReport;
 use crate::model::watchlist::{EntryId, WatchlistError, WatchlistInstrument, WatchlistNotice};
+use crate::service::eastmoney_local::{self, FullSyncReport, SyncProblem};
 use crate::service::system::file_dialog;
 use crate::service::work_queue::{self, Pending};
 use crate::ui::fundamentals::financials::Place;
@@ -14,7 +15,7 @@ use crate::ui::watchlist::sidebar::{
     self, WatchlistAction, WatchlistSidebarInput, WatchlistSidebarState,
 };
 use degenview_fundamentals::{Part, Priority};
-use degenview_market_core::InstrumentId;
+use degenview_market_core::{DataSource, InstrumentId};
 use degenview_market_core::lock::lock;
 use eframe::egui;
 use std::sync::Arc;
@@ -67,6 +68,9 @@ pub(super) struct WatchlistPane {
     notice: Option<WatchlistNotice>,
     /// The export being written.
     file_result: Option<Pending<Result<(), String>>>,
+    /// The manual sync of all local Eastmoney data files (`SHANGHAI`/`SHENZHEN` daily and
+    /// `BANKUAI` boards) into the candle archive.
+    local_sync: Option<Pending<FullSyncReport>>,
     /// The list a list's plus opened the symbol picker for; a pick is added to it.
     picker_target: Option<EntryId>,
     /// A row asked to open in a new tab; the app opens it after the frame.
@@ -183,6 +187,17 @@ impl ChartWorkspace {
     }
 
     fn show_watchlist(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let local_sync = self.watchlist_pane.local_sync.as_mut().and_then(|job| {
+            job.poll_or(|| FullSyncReport {
+                error: Some(SyncProblem::Read("the sync stopped unexpectedly".to_owned())),
+                ..FullSyncReport::default()
+            })
+        });
+        if let Some(report) = local_sync {
+            self.watchlist_pane.local_sync = None;
+            self.watchlist_pane.sidebar.set_local_sync_running(false);
+            self.finish_local_sync(report, ctx);
+        }
         if let Some(export) = &mut self.watchlist_pane.file_result {
             if let Some(Err(error)) = export.poll() {
                 self.watchlist_pane.notice = Some(WatchlistNotice::new(tr!("File Error"), error));
@@ -267,6 +282,7 @@ impl ChartWorkspace {
 
     fn apply_watchlist_actions(&mut self, actions: Vec<WatchlistAction>, ctx: &egui::Context) {
         let mut opens: Vec<(bool, WatchlistInstrument)> = Vec::new();
+        let mut sync_local_boards = false;
         {
             let mut store = lock(&self.watchlist);
             for action in actions {
@@ -432,6 +448,7 @@ impl ChartWorkspace {
                                 Some(export_to_file(ctx, &name, text));
                         }
                     }
+                    WatchlistAction::SyncLocalBoards => sync_local_boards = true,
                     WatchlistAction::CopyText(text) => ctx.copy_text(text),
                     WatchlistAction::DismissError => {
                         self.watchlist_pane.notice = None;
@@ -440,11 +457,87 @@ impl ChartWorkspace {
                 }
             }
         }
+        if sync_local_boards {
+            self.start_local_sync(ctx);
+        }
         for (open, item) in opens {
             if open {
                 self.open_watchlist_instrument(&item, ctx);
             } else {
                 self.add_chart_from_instrument(&item, ctx);
+            }
+        }
+    }
+
+    /// Starts reading every Eastmoney client local market file into the archive on a worker, so
+    /// the sidebar never waits on the files or the archive.
+    fn start_local_sync(&mut self, ctx: &egui::Context) {
+        if self.watchlist_pane.local_sync.is_some() {
+            return;
+        }
+        self.watchlist_pane.notice = None;
+        self.watchlist_pane.sidebar.set_local_sync_running(true);
+        let job = work_queue::LOCAL_ARCHIVE.start(Some(ctx.into()), eastmoney_local::sync_all);
+        self.watchlist_pane.local_sync = Some(job);
+    }
+
+    /// Reports what a local sync brought in and asks every Eastmoney chart to read its candles
+    /// again, so the data just written shows without reopening the tab.
+    fn finish_local_sync(&mut self, report: FullSyncReport, ctx: &egui::Context) {
+        let notice = if let Some(problem) = report.error.as_ref() {
+            let message = match problem {
+                SyncProblem::ClientDataNotFound => tr!(
+                    "Eastmoney client data was not found. Download data in the Eastmoney client, then try again."
+                )
+                .to_owned(),
+                SyncProblem::Read(error) => tr!(
+                    "Could not read the Eastmoney client data: {error}",
+                    error = error
+                ),
+                SyncProblem::Archive(error) => tr!(
+                    "Could not save to the local candle archive: {error}",
+                    error = error
+                ),
+            };
+            WatchlistNotice::new(tr!("Local Sync Failed"), message)
+        } else {
+            let mut message = tr!(
+                "Synced {symbols} symbols ({daily} daily candles, {series} minute series / {minutes} candles) and {boards} sector boards from local Eastmoney data.",
+                symbols = report.stock_daily_symbols,
+                daily = report.stock_daily_candles,
+                series = report.stock_minute_series,
+                minutes = report.stock_minute_candles,
+                boards = report.board_symbols
+            );
+            if report.board_symbols > 0
+                || report.board_1m_candles > 0
+                || report.board_5m_candles > 0
+            {
+                message.push(' ');
+                message.push_str(&tr!(
+                    "Sector boards: 1m {one}, 5m {five}, 1D {daily}, 15m/30m/60m {folded}.",
+                    one = report.board_1m_candles,
+                    five = report.board_5m_candles,
+                    daily = report.board_daily_candles,
+                    folded = report.board_folded_candles
+                ));
+            }
+            if !report.skipped_files.is_empty() {
+                message.push(' ');
+                message.push_str(&tr!(
+                    "Skipped files: {files}",
+                    files = report.skipped_files.join(", ")
+                ));
+            }
+            WatchlistNotice::success(tr!("Local Data Synced"), message)
+        };
+        self.watchlist_pane.notice = Some(notice);
+
+        let shared = self.shared_timeframe;
+        for chart in &mut self.charts {
+            if chart.source == DataSource::Eastmoney {
+                let timeframe = chart.timeframe_in(shared);
+                chart.fetch(timeframe, ctx);
             }
         }
     }

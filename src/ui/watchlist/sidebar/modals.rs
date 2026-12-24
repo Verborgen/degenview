@@ -21,12 +21,17 @@ pub(super) fn modals(
     delete_window(ctx, state, list, actions);
     import_window(ctx, state, input, list, actions);
     if let Some(notice) = input.error {
+        let (icon, tint) = if notice.success {
+            (Icon::CheckCircleFill, theme::WIN)
+        } else {
+            (Icon::Triangle, theme::ORANGE)
+        };
         let dismissed = kit::notice(
             ctx,
             Id::unique("watchlist-error"),
             &kit::Notice {
-                icon: Icon::Triangle,
-                tint: theme::ORANGE,
+                icon,
+                tint,
                 title: notice.title,
                 message: &notice.message,
             },

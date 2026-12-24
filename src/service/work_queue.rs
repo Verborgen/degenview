@@ -336,6 +336,10 @@ pub static WATCHLIST_SYNC: WorkQueue = WorkQueue::new(1);
 /// borrow a general worker.
 pub static SNAPSHOTS: WorkQueue = WorkQueue::new(2);
 
+/// Reading the Eastmoney client's local files and writing the candle archive runs on a worker of
+/// its own, so a few megabytes of records never hold up a chart's requests.
+pub static LOCAL_ARCHIVE: WorkQueue = WorkQueue::new(1);
+
 /// Pine scripts run on workers of their own: a run over a long history may take as long as its
 /// deadline allows, and must not hold up the candles of other charts.
 pub static SCRIPTS: WorkQueue = WorkQueue::new(4);

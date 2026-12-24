@@ -29352,3 +29352,30 @@ msgstr ""
 msgctxt "window button"
 msgid "Minimize"
 msgstr ""
+
+msgid "Sync local Eastmoney data"
+msgstr ""
+
+msgid "Local Sync Failed"
+msgstr ""
+
+msgid "Eastmoney client data was not found. Download data in the Eastmoney client, then try again."
+msgstr ""
+
+msgid "Could not read the Eastmoney client data: {error}"
+msgstr ""
+
+msgid "Could not save to the local candle archive: {error}"
+msgstr ""
+
+msgid "Local Data Synced"
+msgstr ""
+
+msgid "Synced {symbols} symbols ({daily} daily candles, {series} minute series / {minutes} candles) and {boards} sector boards from local Eastmoney data."
+msgstr ""
+
+msgid "Sector boards: 1m {one}, 5m {five}, 1D {daily}, 15m/30m/60m {folded}."
+msgstr ""
+
+msgid "Skipped files: {files}"
+msgstr ""

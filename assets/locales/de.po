@@ -27182,3 +27182,30 @@ msgid "{count} second"
 msgid_plural "{count} seconds"
 msgstr[0] "{count} Sekunde"
 msgstr[1] "{count} Sekunden"
+
+msgid "Sync local Eastmoney data"
+msgstr "Lokale Eastmoney-Daten synchronisieren"
+
+msgid "Local Sync Failed"
+msgstr "Lokale Synchronisierung fehlgeschlagen"
+
+msgid "Eastmoney client data was not found. Download data in the Eastmoney client, then try again."
+msgstr "Eastmoney-Clientdaten wurden nicht gefunden. Laden Sie Daten im Eastmoney-Client herunter und versuchen Sie es dann erneut."
+
+msgid "Could not read the Eastmoney client data: {error}"
+msgstr "Eastmoney-Clientdaten konnten nicht gelesen werden: {error}"
+
+msgid "Could not save to the local candle archive: {error}"
+msgstr "Das lokale Kerzenarchiv konnte nicht gespeichert werden: {error}"
+
+msgid "Local Data Synced"
+msgstr "Lokale Daten synchronisiert"
+
+msgid "Skipped files: {files}"
+msgstr "Übersprungene Dateien: {files}"
+
+msgid "Synced {symbols} symbols ({daily} daily candles, {series} minute series / {minutes} candles) and {boards} sector boards from local Eastmoney data."
+msgstr "{symbols} Symbole ({daily} Tageskerzen, {series} Minutenserien / {minutes} Kerzen) und {boards} Sektorboards aus lokalen Eastmoney-Daten synchronisiert."
+
+msgid "Sector boards: 1m {one}, 5m {five}, 1D {daily}, 15m/30m/60m {folded}."
+msgstr "Sektorboards: 1m {one}, 5m {five}, 1D {daily}, 15m/30m/60m {folded}."

@@ -30,16 +30,29 @@ pub(super) fn header(
     );
     let filter_rect = options_rect.translate(Vec2::new(-32.0, 0.0));
     let add_rect = filter_rect.translate(Vec2::new(-32.0, 0.0));
+    let sync_rect = add_rect.translate(Vec2::new(-32.0, 0.0));
     let selector_rect = Rect::from_min_max(
         Pos2::new(rect.left() + LEADING_INSET, rect.center().y - 13.0),
         Pos2::new(
-            (add_rect.left() - 8.0).max(rect.left() + LEADING_INSET + 64.0),
+            (sync_rect.left() - 8.0).max(rect.left() + LEADING_INSET + 64.0),
             rect.center().y + 13.0,
         ),
     );
 
     list_selector(ui, state, input, list, selector_rect);
     let enabled = !input.load_failed && list.is_some();
+    let sync = kit::hover_button(
+        ui,
+        sync_rect,
+        Id::unique("watchlist-sync-local-boards"),
+        Icon::Cycle,
+        tr!("Sync local Eastmoney data"),
+        true,
+        !state.local_sync_running,
+    );
+    if sync.clicked() {
+        actions.push(WatchlistAction::SyncLocalBoards);
+    }
     let add = kit::hover_button(
         ui,
         add_rect,
@@ -286,6 +299,17 @@ fn options_menu(
         let Some(list) = list else {
             return;
         };
+        if kit::menu_item(
+            ui,
+            Icon::Cycle,
+            tr!("Sync local Eastmoney data"),
+            !state.local_sync_running,
+            false,
+        ) {
+            actions.push(WatchlistAction::SyncLocalBoards);
+            ui.close();
+        }
+        kit::menu_separator(ui);
         if kit::menu_item(ui, Icon::Plus, tr!("Add Section…"), true, false) {
             state.open_prompt(PromptKind::NewSection(list.id), String::new());
             ui.close();
