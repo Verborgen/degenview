@@ -32,9 +32,10 @@ static RUSSIAN_ROOTED_AGENT: LazyLock<FollowingAgent> = LazyLock::new(|| {
     })
 });
 
-/// Eastmoney's IPv6 edges close the TLS connection without a close_notify, which rustls reports
-/// as an unexpected EOF, while the same hosts answer over IPv4. Every `eastmoney.com` host is
-/// therefore asked over IPv4 only (`push2his`, `push2`, `searchapi`).
+/// Eastmoney's edges close the TLS connection without a close_notify (rustls reports it as an
+/// unexpected EOF) on one address family while the other answers: the IPv6 edges did, later the
+/// IPv4 ones. The usual agent asks whichever family the lookup returns first; when an
+/// `eastmoney.com` host fails at the transport, it is asked once more over IPv4 only.
 static EASTMONEY_IPV4_AGENT: LazyLock<FollowingAgent> = LazyLock::new(|| {
     FollowingAgent::new(|config| {
         config
@@ -52,14 +53,11 @@ pub(super) fn is_eastmoney_host(url: &str) -> bool {
     })
 }
 
-/// The shared agent that asks `url`: the usual one, whose roots are the system's; Eastmoney's
-/// hosts over IPv4 only; or, for the one host certified by the Russian root, the agent that
-/// trusts it.
+/// The shared agent that asks `url`: the usual one, whose roots are the system's; or, for the one
+/// host certified by the Russian root, the agent that trusts it.
 fn agent_for(url: &str) -> &'static FollowingAgent {
     if trust::is_russian_rooted(url) {
         &RUSSIAN_ROOTED_AGENT
-    } else if is_eastmoney_host(url) {
-        &EASTMONEY_IPV4_AGENT
     } else {
         &AGENT
     }
@@ -153,7 +151,7 @@ pub fn get_text_with_limit(
     max_body_bytes: u64,
     turn: &dyn Turn,
 ) -> Result<String, Error> {
-    get_with(
+    let result = get_with(
         agent_for(url),
         url,
         headers,
@@ -161,7 +159,22 @@ pub fn get_text_with_limit(
         max_body_bytes,
         turn,
         std::thread::sleep,
-    )
+    );
+    // Eastmoney closes the TLS connection on whichever address family is down; the answer may
+    // come over the other. A transport failure of the usual agent therefore gets one more go
+    // over IPv4 only.
+    if is_eastmoney_host(url) && matches!(result, Err(Error::Network(_))) {
+        return get_with(
+            &*EASTMONEY_IPV4_AGENT,
+            url,
+            headers,
+            retry,
+            max_body_bytes,
+            turn,
+            std::thread::sleep,
+        );
+    }
+    result
 }
 
 /// An answer of any status: what [`get_raw`] gives back.
