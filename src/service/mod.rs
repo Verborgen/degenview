@@ -10,6 +10,7 @@ pub mod depth;
 pub mod discovery;
 pub mod doji;
 pub mod editor_theme;
+pub mod eastmoney_cache;
 pub mod fundamentals;
 pub mod fx;
 pub mod image;

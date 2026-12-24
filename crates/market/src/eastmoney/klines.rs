@@ -29,7 +29,7 @@ use std::time::Duration;
 /// the history and paging asks for what is still missing.
 const MAX_PER_PAGE: usize = 1_000;
 
-const PAGING: Paging = Paging {
+pub(super) const PAGING: Paging = Paging {
     page: MAX_PER_PAGE,
     // A long daily history pages back through years; folded timeframes need more base bars than
     // one page for weeks, months and years.
@@ -54,6 +54,8 @@ fn klt(base: Timeframe) -> Option<&'static str> {
 struct Klines<'a> {
     http: &'a dyn Http,
     clock: &'a dyn Clock,
+    /// Whether a failed Eastmoney request may be answered by Tencent's fallback.
+    fallback: bool,
 }
 
 impl KlineEndpoint for Klines<'_> {
@@ -112,7 +114,7 @@ impl KlineEndpoint for Klines<'_> {
         let body = match get(self.http, &url) {
             Ok(body) => body,
             Err(error) if matches!(error.kind, ErrorKind::Transport(_)) => {
-                if fallback::supports(id, base) {
+                if self.fallback && fallback::supports(id, base) {
                     if let Ok(candles) =
                         fallback::fetch(self.http, id, base, limit, before)
                     {
@@ -136,13 +138,48 @@ impl KlineEndpoint for Klines<'_> {
 
 impl CandleSource for Eastmoney {
     fn fetch_candles(&self, request: &CandleRequest<'_>) -> Result<Vec<Kline>, ProviderError> {
-        kline_endpoint::candles(
-            &Klines {
-                http: self.http.as_ref(),
-                clock: &*self.clock,
-            },
-            self.clock.now_ms(),
-            request,
-        )
+        let now = self.clock.now_ms();
+        let live = live_candles(self.http.as_ref(), &*self.clock, now, request);
+        self.answer_with_archive(request, live)
     }
+}
+
+/// What Eastmoney answers to `request` as of `now_ms`, before the local archive is consulted:
+/// its kline endpoint, Tencent's fallback for shares and indices, and the fold plan of the
+/// venue. This is the chart's live path.
+pub(super) fn live_candles(
+    http: &dyn Http,
+    clock: &dyn Clock,
+    now_ms: i64,
+    request: &CandleRequest<'_>,
+) -> Result<Vec<Kline>, ProviderError> {
+    kline_endpoint::candles(
+        &Klines {
+            http,
+            clock,
+            fallback: true,
+        },
+        now_ms,
+        request,
+    )
+}
+
+/// What Eastmoney itself answers to `request` as of `now_ms`, with no Tencent fallback and no
+/// archive: the archive fill's path, so a shorter fallback answer can never pass for the market's
+/// whole history.
+pub(super) fn eastmoney_candles(
+    http: &dyn Http,
+    clock: &dyn Clock,
+    now_ms: i64,
+    request: &CandleRequest<'_>,
+) -> Result<Vec<Kline>, ProviderError> {
+    kline_endpoint::candles(
+        &Klines {
+            http,
+            clock,
+            fallback: false,
+        },
+        now_ms,
+        request,
+    )
 }

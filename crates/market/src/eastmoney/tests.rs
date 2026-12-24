@@ -9,13 +9,16 @@ use super::wire::{
     day_key, parse_klines, parse_quotes, parse_search, secid, symbol_of,
 };
 use crate::error::ErrorKind;
-use crate::ports::fakes::Rig;
+use crate::ports::archive::CandleArchive;
+use crate::ports::fakes::{FixedClock, Rig};
 use crate::venue::candles::{CandleRequest, CandleSource};
 use crate::venue::quotes::{QuoteRequest, QuoteSource};
 use crate::venue::search::SymbolSearch;
 use degenview_market_core::calendar::days_from_civil;
 use degenview_market_core::exchange::Market;
 use degenview_market_core::{DataSource, Timeframe, VenueSymbol};
+use std::sync::Arc;
+use std::time::Duration;
 
 const DAY_MS: i64 = 86_400_000;
 const HOUR_MS: i64 = 3_600_000;
@@ -93,6 +96,13 @@ fn a_daily_row_opens_at_the_shanghai_midnight_and_counts_lots_as_shares() {
 const FIVE_MINUTES: &str = r#"{"rc":0,"data":{"code":"600519","market":1,"klines":[
     "2026-12-18 09:35,1517.00,1518.00,1519.00,1516.00,120,18216000.00",
     "2026-12-18 09:40,1518.00,1517.50,1518.50,1517.00,80,12142000.00"
+]}}"#;
+
+/// Two bars at the top of the afternoon and at the close, stamped so that every one of Eastmoney's
+/// minute lengths opens inside the trading day when read as its own bar (`klt=1/5/15/30/60`).
+const BOARD_MINUTES: &str = r#"{"rc":0,"data":{"code":"BK1222","market":90,"klines":[
+    "2026-12-18 14:00,4341.00,4342.00,4345.00,4340.00,1000,1000000.00",
+    "2026-12-18 15:00,4342.00,4332.46,4392.85,4313.10,2000,2000000.00"
 ]}}"#;
 
 #[test]
@@ -669,4 +679,159 @@ fn when_eastmoney_kline_is_down_intraday_candles_fall_back_to_tencent() {
         "{:?}",
         rig.http.urls()
     );
+}
+
+// ---------------------------------------------------------------- kept candles (the archive)
+
+/// A rig whose clock is past the fixture rows (noon in Shanghai on 2026-12-25), so a fill paging
+/// back from "now" finds them.
+fn rig_after_fixtures() -> Rig {
+    let mut rig = Rig::new();
+    rig.clock = Arc::new(FixedClock::at(
+        shanghai_midnight(2026, 12, 25) + 12 * HOUR_MS,
+    ));
+    rig
+}
+
+fn series(symbol: &str, length: Timeframe) -> crate::ports::archive::Series {
+    crate::ports::archive::Series {
+        source: DataSource::Eastmoney,
+        symbol: symbol.into(),
+        length,
+    }
+}
+
+#[test]
+fn a_live_answer_is_kept_and_served_when_eastmoney_and_tencent_are_down() {
+    let rig = Rig::new();
+    rig.http.on("kline/get", DAILY);
+    let symbol = VenueSymbol::new(DataSource::Eastmoney, "600519.SH");
+    let live = venue(&rig)
+        .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::DAY_1, 2))
+        .expect("live candles");
+    assert_eq!(live.len(), 2);
+    let archive = rig
+        .archive
+        .candles(&series("600519.SH", Timeframe::DAY_1), 0, i64::MAX, 10)
+        .expect("kept candles");
+    assert_eq!(archive, live, "the live answer was stored");
+
+    rig.http.fail(
+        "push2his.eastmoney.com",
+        crate::ports::http::Error::Status(503),
+    );
+    let again = venue(&rig)
+        .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::DAY_1, 2))
+        .expect("kept candles through the outage");
+    assert_eq!(again, live);
+}
+
+#[test]
+fn a_first_fill_walks_the_daily_history_back_page_by_page_and_records_the_span() {
+    let rig = rig_after_fixtures();
+    rig.http.on("kline/get", DAILY);
+    let kept = venue(&rig).keep_history("600519.SH").expect("kept");
+    assert_eq!(kept.daily, 2);
+    assert_eq!(kept.minutes, 0, "a share keeps its days only");
+    let urls = rig.http.urls();
+    assert_eq!(urls.len(), 1, "a page shorter than asked ends at the listing: {urls:?}");
+    assert!(urls[0].contains("secid=1.600519"), "{}", urls[0]);
+    assert!(urls[0].contains("klt=101"), "{}", urls[0]);
+    assert!(urls[0].contains("lmt=1000"), "{}", urls[0]);
+    assert!(urls[0].contains("beg=0"), "{}", urls[0]);
+    let coverage = rig
+        .archive
+        .coverage(&series("600519.SH", Timeframe::DAY_1))
+        .expect("coverage")
+        .expect("downloaded");
+    assert_eq!(coverage.end_ms, shanghai_midnight(2026, 12, 25) + 12 * HOUR_MS);
+    assert_eq!(coverage.start_ms, shanghai_midnight(2026, 12, 17));
+}
+
+#[test]
+fn a_later_fill_asks_only_for_the_newest_daily_page_and_stretches_the_span() {
+    let rig = rig_after_fixtures();
+    let start = shanghai_midnight(2026, 12, 25) + 12 * HOUR_MS;
+    rig.http.on("kline/get", DAILY);
+    venue(&rig).keep_history("600519.SH").expect("first fill");
+    rig.clock.advance(Duration::from_secs(31 * 60));
+    rig.http.on("kline/get", DAILY);
+    venue(&rig).keep_history("600519.SH").expect("refresh");
+    let urls = rig.http.urls();
+    assert_eq!(urls.len(), 2, "{urls:?}");
+    assert!(urls[1].contains("lmt=1000"), "{}", urls[1]);
+    let coverage = rig
+        .archive
+        .coverage(&series("600519.SH", Timeframe::DAY_1))
+        .expect("coverage")
+        .expect("downloaded");
+    assert_eq!(coverage.start_ms, shanghai_midnight(2026, 12, 17), "the old start holds");
+    assert_eq!(coverage.end_ms, start + 31 * 60 * 1000, "the span stretches to now");
+}
+
+#[test]
+fn a_fill_fails_rather_than_keeping_the_shorter_tencent_fallback() {
+    let rig = rig_after_fixtures();
+    rig.http.fail(
+        "push2his.eastmoney.com",
+        crate::ports::http::Error::Status(503),
+    );
+    rig.http.on("ifzq.gtimg.cn", TENCENT_DAILY);
+    assert!(venue(&rig).keep_history("300133.SZ").is_err());
+    assert!(
+        rig.archive
+            .coverage(&series("300133.SZ", Timeframe::DAY_1))
+            .expect("coverage")
+            .is_none(),
+        "nothing was recorded as the market's whole history"
+    );
+}
+
+#[test]
+fn a_sector_board_keeps_its_days_and_minutes_and_draws_from_them_through_an_outage() {
+    let rig = rig_after_fixtures();
+    rig.http.on("kline/get", BOARD_DAILY);
+    for _ in 0..5 {
+        rig.http.on("kline/get", BOARD_MINUTES);
+    }
+    let kept = venue(&rig).keep_history("BK1222").expect("kept");
+    assert_eq!(kept.daily, 2);
+    assert_eq!(kept.minutes, 10, "two bars of each minute length");
+    let urls = rig.http.urls();
+    assert_eq!(urls.len(), 6, "one daily request and five minute lengths: {urls:?}");
+    assert!(urls[0].contains("secid=90.BK1222"), "{}", urls[0]);
+    assert!(urls[0].contains("klt=101"), "{}", urls[0]);
+    for (url, klt) in urls[1..].iter().zip(["1", "5", "15", "30", "60"]) {
+        assert!(url.contains("secid=90.BK1222"), "{url}");
+        assert!(url.contains(&format!("klt={klt}")), "{url}");
+    }
+
+    // Eastmoney answers every kline request with a gateway error from here on; Tencent has no
+    // sector board, so only the kept candles can draw the chart.
+    for _ in 0..4 {
+        rig.http.fail(
+            "push2his.eastmoney.com",
+            crate::ports::http::Error::Status(503),
+        );
+    }
+    let symbol = VenueSymbol::new(DataSource::Eastmoney, "BK1222");
+    let days = venue(&rig)
+        .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::DAY_1, 2))
+        .expect("kept daily candles");
+    assert_eq!(days.len(), 2);
+    assert_eq!(days[1].close, 4397.79);
+    assert_eq!(days[1].open_time, shanghai_midnight(2026, 12, 24));
+
+    // Weeks are not kept themselves: they fold from the kept days.
+    let weeks = venue(&rig)
+        .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::WEEK_1, 5))
+        .expect("kept days folded into weeks");
+    assert!(!weeks.is_empty());
+    assert_eq!(weeks.last().map(|candle| candle.close), Some(4397.79));
+
+    // A page of minutes comes straight from the kept minutes.
+    let minutes = venue(&rig)
+        .fetch_candles(&CandleRequest::latest(&symbol, Timeframe::MINUTE_5, 1))
+        .expect("kept minute candles");
+    assert_eq!(minutes.len(), 1);
 }
