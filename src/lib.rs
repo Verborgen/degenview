@@ -48,6 +48,13 @@ pub fn run_gui_with(
     crash_report::note("database open");
     // Before the first request: every agent and live feed follows the saved network settings.
     service::net::init(&degenview_market_core::lock::lock(&store));
+    // Before the first sync: a folder chosen by hand in the watchlist menu beats discovery.
+    service::eastmoney_local::set_configured_dir(
+        degenview_market_core::lock::lock(&store)
+            .setting::<String>(service::eastmoney_local::DATA_DIR_SETTING)
+            .filter(|path| !path.trim().is_empty())
+            .map(std::path::PathBuf::from),
+    );
     // Before the first window draws: every label is looked up in this language.
     host::language::init(&degenview_market_core::lock::lock(&store));
     // Held until the app ends: the alert service reads data sources only while no app is open.

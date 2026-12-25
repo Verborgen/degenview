@@ -27084,3 +27084,30 @@ msgstr "已從東財本機資料同步 {symbols} 檔標的（日線 {daily} 根�
 
 msgid "Sector boards: 1m {one}, 5m {five}, 1D {daily}, 15m/30m/60m {folded}."
 msgstr "板塊：1分鐘 {one} 根，5分鐘 {five} 根，日線 {daily} 根，15/30/60分鐘 {folded} 根。"
+
+msgid "Set Eastmoney Data Folder…"
+msgstr "設定東財資料夾…"
+
+msgid "Eastmoney Data Folder"
+msgstr "東財資料夾"
+
+msgid "Paste the Eastmoney client's data folder or install folder. Leave empty to detect it automatically."
+msgstr "填寫東財客戶端的資料目錄或安裝目錄，留空則自動尋找。"
+
+msgid "Example: C:/eastmoney/swc8/data (empty = automatic)"
+msgstr "例如：C:/eastmoney/swc8/data（留空 = 自動尋找）"
+
+msgid "No Eastmoney data files found in that folder. Choose the client's data folder (for example C:/eastmoney/swc8/data) or its install folder."
+msgstr "此資料夾中找不到東財資料檔。請選擇東財客戶端的 data 目錄（例如 C:/eastmoney/swc8/data）或其安裝目錄。"
+
+msgid "Choose Eastmoney data folder"
+msgstr "選擇東財資料夾"
+
+msgid "Automatic Eastmoney folder detection restored."
+msgstr "已恢復自動尋找東財資料夾。"
+
+msgid "Eastmoney data folder: {path}"
+msgstr "東財資料夾：{path}"
+
+msgid "Could not save the Eastmoney data folder: {error}"
+msgstr "無法儲存東財資料夾：{error}"

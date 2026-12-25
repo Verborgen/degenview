@@ -26955,3 +26955,30 @@ msgstr "已从东财本地数据同步 {symbols} 只标的（日线 {daily} 根�
 
 msgid "Sector boards: 1m {one}, 5m {five}, 1D {daily}, 15m/30m/60m {folded}."
 msgstr "板块：1分钟 {one} 根，5分钟 {five} 根，日线 {daily} 根，15/30/60分钟 {folded} 根。"
+
+msgid "Set Eastmoney Data Folder…"
+msgstr "设置东财数据目录…"
+
+msgid "Eastmoney Data Folder"
+msgstr "东财数据目录"
+
+msgid "Paste the Eastmoney client's data folder or install folder. Leave empty to detect it automatically."
+msgstr "填写东财客户端的数据目录或安装目录，留空则自动查找。"
+
+msgid "Example: C:/eastmoney/swc8/data (empty = automatic)"
+msgstr "例如：C:/eastmoney/swc8/data（留空 = 自动查找）"
+
+msgid "No Eastmoney data files found in that folder. Choose the client's data folder (for example C:/eastmoney/swc8/data) or its install folder."
+msgstr "该目录里没有找到东财数据文件。请选择东财客户端的 data 目录（如 C:/eastmoney/swc8/data）或它的安装目录。"
+
+msgid "Choose Eastmoney data folder"
+msgstr "选择东财数据目录"
+
+msgid "Automatic Eastmoney folder detection restored."
+msgstr "已恢复自动查找东财数据目录。"
+
+msgid "Eastmoney data folder: {path}"
+msgstr "东财数据目录：{path}"
+
+msgid "Could not save the Eastmoney data folder: {error}"
+msgstr "无法保存东财数据目录：{error}"

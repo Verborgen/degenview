@@ -20,6 +20,7 @@ pub(super) fn modals(
     prompt_window(ctx, state, actions);
     delete_window(ctx, state, list, actions);
     import_window(ctx, state, input, list, actions);
+    eastmoney_folder_window(ctx, state, actions);
     if let Some(notice) = input.error {
         let (icon, tint) = if notice.success {
             (Icon::CheckCircleFill, theme::WIN)
@@ -149,6 +150,136 @@ pub(super) fn prompt_window(
         state.prompt = None;
     } else if cancel {
         state.prompt = None;
+    }
+}
+
+/// Lets the person type or browse the Eastmoney client's data folder, so a computer whose client
+/// lives somewhere unusual still finds its files. Leaving the field empty restores automatic
+/// discovery.
+pub(super) fn eastmoney_folder_window(
+    ctx: &egui::Context,
+    state: &mut WatchlistSidebarState,
+    actions: &mut Vec<WatchlistAction>,
+) {
+    let Some(text) = state.eastmoney_folder.as_mut() else {
+        return;
+    };
+    let mut commit = false;
+    let mut cancel = false;
+    let mut browse = false;
+    let field_id = Id::unique("watchlist-eastmoney-folder");
+    let fresh = ctx.data_mut(|data| data.get_temp::<bool>(field_id).is_none());
+    let error = state.eastmoney_folder_error.clone();
+    sheet::show(
+        ctx,
+        Id::unique("watchlist-eastmoney-folder-sheet"),
+        520.0,
+        |ui| {
+            ui.add_space(24.0);
+            sheet::inset(ui, |ui| {
+                sheet::header(
+                    ui,
+                    Icon::Folder,
+                    tr!("Eastmoney Data Folder"),
+                    &tr!("Paste the Eastmoney client's data folder or install folder. Leave empty to detect it automatically."),
+                    theme::accent(),
+                );
+                ui.add_space(18.0);
+                let focused = ui.memory(|memory| memory.has_focus(field_id));
+                kit::field_frame(focused).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    let width = ui.available_width();
+                    let response = kit::plain_field(
+                        ui,
+                        field_id,
+                        text,
+                        "C:/eastmoney/swc8/data",
+                        kit::size::BODY,
+                        kit::REGULAR,
+                        width,
+                    );
+                    if fresh {
+                        response.request_focus();
+                    }
+                });
+                if let Some(error) = &error {
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(error)
+                            .small()
+                            .color(theme::ORANGE),
+                    );
+                }
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(tr!("Example: C:/eastmoney/swc8/data (empty = automatic)"))
+                        .small()
+                        .color(theme::text_tertiary()),
+                );
+                ui.add_space(20.0);
+            });
+            ui.separator();
+            sheet::inset(ui, |ui| {
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if kit::sheet_button(ui, tr!("Browse"), false, true).clicked() {
+                        browse = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        if kit::sheet_button(ui, tr!("Save"), true, true).clicked() {
+                            commit = true;
+                        }
+                        if kit::sheet_button(ui, tr!("Cancel"), false, true).clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+                ui.add_space(14.0);
+            });
+        },
+    );
+    ctx.data_mut(|data| data.insert_temp(field_id, true));
+    if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+        cancel = true;
+    } else if ctx.input(|input| input.key_pressed(egui::Key::Enter)) {
+        commit = true;
+    }
+    if commit || cancel {
+        ctx.data_mut(|data| data.remove::<bool>(field_id));
+    }
+    if browse {
+        actions.push(WatchlistAction::ChooseEastmoneyFolder);
+        return;
+    }
+    if commit {
+        let entered = text.trim().trim_matches('"').trim().to_owned();
+        if entered.is_empty() {
+            state.eastmoney_folder = None;
+            state.eastmoney_folder_error = None;
+            actions.push(WatchlistAction::SetEastmoneyDataDir {
+                path: String::new(),
+            });
+        } else {
+            match crate::service::eastmoney_local::resolve_data_dir(std::path::Path::new(&entered))
+            {
+                Some(found) => {
+                    let resolved = found.to_string_lossy().into_owned();
+                    state.eastmoney_folder = None;
+                    state.eastmoney_folder_error = None;
+                    actions.push(WatchlistAction::SetEastmoneyDataDir { path: resolved });
+                }
+                None => {
+                    state.eastmoney_folder_error = Some(
+                        tr!("No Eastmoney data files found in that folder. Choose the client's data folder (for example C:/eastmoney/swc8/data) or its install folder.")
+                            .to_owned(),
+                    );
+                }
+            }
+        }
+    } else if cancel {
+        state.eastmoney_folder = None;
+        state.eastmoney_folder_error = None;
     }
 }
 

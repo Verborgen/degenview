@@ -27245,3 +27245,30 @@ msgstr "लोकल Eastmoney डेटा से {symbols} सिंबल ({d
 
 msgid "Sector boards: 1m {one}, 5m {five}, 1D {daily}, 15m/30m/60m {folded}."
 msgstr "सेक्टर बोर्ड: 1m {one}, 5m {five}, 1D {daily}, 15m/30m/60m {folded}।"
+
+msgid "Set Eastmoney Data Folder…"
+msgstr "Eastmoney डेटा फ़ोल्डर सेट करें…"
+
+msgid "Eastmoney Data Folder"
+msgstr "Eastmoney डेटा फ़ोल्डर"
+
+msgid "Paste the Eastmoney client's data folder or install folder. Leave empty to detect it automatically."
+msgstr "Eastmoney क्लाइंट का डेटा फ़ोल्डर या इंस्टॉल फ़ोल्डर डालें। खाली छोड़ने पर इसे अपने आप ढूँढा जाएगा।"
+
+msgid "Example: C:/eastmoney/swc8/data (empty = automatic)"
+msgstr "उदाहरण: C:/eastmoney/swc8/data (खाली = स्वचालित)"
+
+msgid "No Eastmoney data files found in that folder. Choose the client's data folder (for example C:/eastmoney/swc8/data) or its install folder."
+msgstr "उस फ़ोल्डर में Eastmoney की कोई डेटा फ़ाइल नहीं मिली। क्लाइंट का डेटा फ़ोल्डर (जैसे C:/eastmoney/swc8/data) या उसका इंस्टॉल फ़ोल्डर चुनें।"
+
+msgid "Choose Eastmoney data folder"
+msgstr "Eastmoney डेटा फ़ोल्डर चुनें"
+
+msgid "Automatic Eastmoney folder detection restored."
+msgstr "Eastmoney फ़ोल्डर की स्वचालित खोज बहाल हो गई।"
+
+msgid "Eastmoney data folder: {path}"
+msgstr "Eastmoney डेटा फ़ोल्डर: {path}"
+
+msgid "Could not save the Eastmoney data folder: {error}"
+msgstr "Eastmoney डेटा फ़ोल्डर सहेजा नहीं जा सका: {error}"

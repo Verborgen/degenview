@@ -29379,3 +29379,30 @@ msgstr ""
 
 msgid "Skipped files: {files}"
 msgstr ""
+
+msgid "Set Eastmoney Data Folder…"
+msgstr ""
+
+msgid "Eastmoney Data Folder"
+msgstr ""
+
+msgid "Paste the Eastmoney client's data folder or install folder. Leave empty to detect it automatically."
+msgstr ""
+
+msgid "Example: C:/eastmoney/swc8/data (empty = automatic)"
+msgstr ""
+
+msgid "No Eastmoney data files found in that folder. Choose the client's data folder (for example C:/eastmoney/swc8/data) or its install folder."
+msgstr ""
+
+msgid "Choose Eastmoney data folder"
+msgstr ""
+
+msgid "Automatic Eastmoney folder detection restored."
+msgstr ""
+
+msgid "Eastmoney data folder: {path}"
+msgstr ""
+
+msgid "Could not save the Eastmoney data folder: {error}"
+msgstr ""

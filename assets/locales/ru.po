@@ -28851,3 +28851,30 @@ msgstr "Синхронизировано {symbols} инструментов ({da
 
 msgid "Sector boards: 1m {one}, 5m {five}, 1D {daily}, 15m/30m/60m {folded}."
 msgstr "Сектора: 1m {one}, 5m {five}, 1D {daily}, 15m/30m/60m {folded}."
+
+msgid "Set Eastmoney Data Folder…"
+msgstr "Указать папку данных Eastmoney…"
+
+msgid "Eastmoney Data Folder"
+msgstr "Папка данных Eastmoney"
+
+msgid "Paste the Eastmoney client's data folder or install folder. Leave empty to detect it automatically."
+msgstr "Укажите папку данных или папку установки клиента Eastmoney. Оставьте пустым для автоматического поиска."
+
+msgid "Example: C:/eastmoney/swc8/data (empty = automatic)"
+msgstr "Пример: C:/eastmoney/swc8/data (пусто = автоматически)"
+
+msgid "No Eastmoney data files found in that folder. Choose the client's data folder (for example C:/eastmoney/swc8/data) or its install folder."
+msgstr "В этой папке не найдены файлы данных Eastmoney. Выберите папку данных клиента (например C:/eastmoney/swc8/data) или папку его установки."
+
+msgid "Choose Eastmoney data folder"
+msgstr "Выберите папку данных Eastmoney"
+
+msgid "Automatic Eastmoney folder detection restored."
+msgstr "Автоматический поиск папки Eastmoney восстановлен."
+
+msgid "Eastmoney data folder: {path}"
+msgstr "Папка данных Eastmoney: {path}"
+
+msgid "Could not save the Eastmoney data folder: {error}"
+msgstr "Не удалось сохранить папку данных Eastmoney: {error}"

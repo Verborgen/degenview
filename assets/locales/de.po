@@ -27209,3 +27209,30 @@ msgstr "{symbols} Symbole ({daily} Tageskerzen, {series} Minutenserien / {minute
 
 msgid "Sector boards: 1m {one}, 5m {five}, 1D {daily}, 15m/30m/60m {folded}."
 msgstr "Sektorboards: 1m {one}, 5m {five}, 1D {daily}, 15m/30m/60m {folded}."
+
+msgid "Set Eastmoney Data Folder…"
+msgstr "Eastmoney-Datenordner festlegen…"
+
+msgid "Eastmoney Data Folder"
+msgstr "Eastmoney-Datenordner"
+
+msgid "Paste the Eastmoney client's data folder or install folder. Leave empty to detect it automatically."
+msgstr "Eastmoney-Datenordner oder Installationsordner eingeben. Leer lassen, um ihn automatisch zu finden."
+
+msgid "Example: C:/eastmoney/swc8/data (empty = automatic)"
+msgstr "Beispiel: C:/eastmoney/swc8/data (leer = automatisch)"
+
+msgid "No Eastmoney data files found in that folder. Choose the client's data folder (for example C:/eastmoney/swc8/data) or its install folder."
+msgstr "In diesem Ordner wurden keine Eastmoney-Datendateien gefunden. Wähle den Datenordner des Clients (z. B. C:/eastmoney/swc8/data) oder seinen Installationsordner."
+
+msgid "Choose Eastmoney data folder"
+msgstr "Eastmoney-Datenordner wählen"
+
+msgid "Automatic Eastmoney folder detection restored."
+msgstr "Automatische Erkennung des Eastmoney-Ordners wiederhergestellt."
+
+msgid "Eastmoney data folder: {path}"
+msgstr "Eastmoney-Datenordner: {path}"
+
+msgid "Could not save the Eastmoney data folder: {error}"
+msgstr "Der Eastmoney-Datenordner konnte nicht gespeichert werden: {error}"

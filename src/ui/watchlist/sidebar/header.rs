@@ -309,6 +309,16 @@ fn options_menu(
             actions.push(WatchlistAction::SyncLocalBoards);
             ui.close();
         }
+        if kit::menu_item(
+            ui,
+            Icon::Folder,
+            tr!("Set Eastmoney Data Folder…"),
+            true,
+            false,
+        ) {
+            actions.push(WatchlistAction::EditEastmoneyFolder);
+            ui.close();
+        }
         kit::menu_separator(ui);
         if kit::menu_item(ui, Icon::Plus, tr!("Add Section…"), true, false) {
             state.open_prompt(PromptKind::NewSection(list.id), String::new());

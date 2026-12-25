@@ -41,6 +41,14 @@ fn read_import_file(ctx: &egui::Context) -> Pending<Result<Option<String>, Strin
     })
 }
 
+/// Lets the person pick their Eastmoney client's data folder with the system's folder-dialog.
+fn choose_eastmoney_folder(ctx: &egui::Context) -> Pending<Result<Option<String>, String>> {
+    work_queue::SNAPSHOTS.start(Some(ctx.into()), || {
+        file_dialog::choose_folder(tr!("Choose Eastmoney data folder"))
+            .map(|path| path.map(|path| path.to_string_lossy().into_owned()))
+    })
+}
+
 /// Asks where to save the watchlist `name` and writes `text` there, on the workers that wait on
 /// the user.
 fn export_to_file(ctx: &egui::Context, name: &str, text: String) -> Pending<Result<(), String>> {
@@ -283,6 +291,7 @@ impl ChartWorkspace {
     fn apply_watchlist_actions(&mut self, actions: Vec<WatchlistAction>, ctx: &egui::Context) {
         let mut opens: Vec<(bool, WatchlistInstrument)> = Vec::new();
         let mut sync_local_boards = false;
+        let mut wants_eastmoney_folder = false;
         {
             let mut store = lock(&self.watchlist);
             for action in actions {
@@ -449,6 +458,54 @@ impl ChartWorkspace {
                         }
                     }
                     WatchlistAction::SyncLocalBoards => sync_local_boards = true,
+                    WatchlistAction::EditEastmoneyFolder => {
+                        let current = lock(&self.store)
+                            .setting::<String>(eastmoney_local::DATA_DIR_SETTING)
+                            .unwrap_or_default();
+                        self.watchlist_pane.sidebar.open_eastmoney_folder(current);
+                    }
+                    WatchlistAction::ChooseEastmoneyFolder => wants_eastmoney_folder = true,
+                    WatchlistAction::SetEastmoneyDataDir { path } => {
+                        let saved = {
+                            let shared = lock(&self.store);
+                            if path.is_empty() {
+                                shared.remove_setting(eastmoney_local::DATA_DIR_SETTING)
+                            } else {
+                                shared.set_setting(eastmoney_local::DATA_DIR_SETTING, &path)
+                            }
+                        };
+                        match saved {
+                            Ok(()) => {
+                                if path.is_empty() {
+                                    eastmoney_local::set_configured_dir(None);
+                                    self.watchlist_pane.notice = Some(WatchlistNotice::success(
+                                        tr!("Eastmoney Data Folder"),
+                                        tr!("Automatic Eastmoney folder detection restored."),
+                                    ));
+                                } else {
+                                    eastmoney_local::set_configured_dir(Some(
+                                        std::path::PathBuf::from(&path),
+                                    ));
+                                    self.watchlist_pane.notice = Some(WatchlistNotice::success(
+                                        tr!("Eastmoney Data Folder"),
+                                        tr!(
+                                            "Eastmoney data folder: {path}",
+                                            path = path
+                                        ),
+                                    ));
+                                }
+                            }
+                            Err(error) => {
+                                self.watchlist_pane.notice = Some(WatchlistNotice::new(
+                                    tr!("Couldn't Save"),
+                                    tr!(
+                                        "Could not save the Eastmoney data folder: {error}",
+                                        error = error
+                                    ),
+                                ));
+                            }
+                        }
+                    }
                     WatchlistAction::CopyText(text) => ctx.copy_text(text),
                     WatchlistAction::DismissError => {
                         self.watchlist_pane.notice = None;
@@ -459,6 +516,11 @@ impl ChartWorkspace {
         }
         if sync_local_boards {
             self.start_local_sync(ctx);
+        }
+        if wants_eastmoney_folder {
+            self.watchlist_pane
+                .sidebar
+                .read_eastmoney_folder(choose_eastmoney_folder(ctx));
         }
         for (open, item) in opens {
             if open {

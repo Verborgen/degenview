@@ -153,9 +153,18 @@ pub enum WatchlistAction {
     Export {
         list: EntryId,
     },
-    /// Reads the Eastmoney desktop client's local files for the sector boards in the watchlists
-    /// and writes them into DegenView's candle archive.
+    /// Reads the Eastmoney desktop client's local files for sector boards and symbols and writes
+    /// them into DegenView's candle archive.
     SyncLocalBoards,
+    /// Opens the sheet for typing or browsing the Eastmoney client's data folder.
+    EditEastmoneyFolder,
+    /// Chooses the Eastmoney client's data folder; the host owns the folder dialog and hands the
+    /// job back through [`WatchlistSidebarState::read_eastmoney_folder`].
+    ChooseEastmoneyFolder,
+    /// Saves the chosen Eastmoney folder; an empty path returns to automatic discovery.
+    SetEastmoneyDataDir {
+        path: String,
+    },
     CopyText(String),
     DismissError,
 }
@@ -251,6 +260,10 @@ pub struct WatchlistSidebarState {
     import_text: Option<String>,
     import_picker: Option<Pending<Result<Option<String>, String>>>,
     import_error: Option<String>,
+    /// Text in the Eastmoney folder sheet while it is open (empty field = automatic discovery).
+    eastmoney_folder: Option<String>,
+    eastmoney_folder_error: Option<String>,
+    eastmoney_folder_picker: Option<Pending<Result<Option<String>, String>>>,
     /// A local Eastmoney board sync is running on a worker; the header button is disabled meanwhile.
     local_sync_running: bool,
     shows_detail: bool,
@@ -284,6 +297,9 @@ impl Default for WatchlistSidebarState {
             import_text: None,
             import_picker: None,
             import_error: None,
+            eastmoney_folder: None,
+            eastmoney_folder_error: None,
+            eastmoney_folder_picker: None,
             local_sync_running: false,
             shows_detail: Self::default_shows_detail(),
             summary: SummaryState::default(),
@@ -308,6 +324,19 @@ impl WatchlistSidebarState {
     /// [`WatchlistAction::ChooseImportFile`]; its text fills the sheet when it arrives.
     pub fn read_import_file(&mut self, job: Pending<Result<Option<String>, String>>) {
         self.import_picker = Some(job);
+    }
+
+    /// Opens the sheet for the Eastmoney client's data folder, showing the saved choice (or none
+    /// when the app finds it automatically).
+    pub fn open_eastmoney_folder(&mut self, current: String) {
+        self.eastmoney_folder = Some(current);
+        self.eastmoney_folder_error = None;
+    }
+
+    /// The folder dialog started for [`WatchlistAction::ChooseEastmoneyFolder`]; its answer fills
+    /// the sheet's field.
+    pub fn read_eastmoney_folder(&mut self, job: Pending<Result<Option<String>, String>>) {
+        self.eastmoney_folder_picker = Some(job);
     }
 
     /// Marks the local Eastmoney board sync as running or finished, so the header button cannot
@@ -468,6 +497,20 @@ pub fn show(
         }
         if !picker.is_pending() {
             state.import_picker = None;
+        }
+    }
+    if let Some(picker) = &mut state.eastmoney_folder_picker {
+        match picker.poll() {
+            Some(Ok(Some(path))) => {
+                state.eastmoney_folder = Some(path);
+                state.eastmoney_folder_error = None;
+            }
+            Some(Ok(None)) => {}
+            Some(Err(error)) => state.eastmoney_folder_error = Some(error),
+            None => {}
+        }
+        if !picker.is_pending() {
+            state.eastmoney_folder_picker = None;
         }
     }
     state.demand.clear();

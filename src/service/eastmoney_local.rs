@@ -172,43 +172,389 @@ struct Cache {
 
 static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(|| Mutex::new(Cache::default()));
 
+/// The setting key holding a manually chosen client data folder (empty = find automatically).
+pub const DATA_DIR_SETTING: &str = "eastmoney.data_dir";
+
+/// The folder the person chose in the watchlist menu; checked before automatic discovery.
+static CONFIGURED_DIR: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(|| Mutex::new(None));
+
+/// Sets the manually chosen Eastmoney data folder (`None` restores automatic discovery).
+pub fn set_configured_dir(dir: Option<PathBuf>) {
+    let mut configured = CONFIGURED_DIR
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *configured = dir;
+}
+
+/// The manually chosen Eastmoney folder, if any.
+pub fn configured_dir() -> Option<PathBuf> {
+    CONFIGURED_DIR
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// Resolves a folder or executable path the person typed: accepts the client's `data` folder, its
+/// install folder (holding `data`), an executable inside it, or the `eastmoney` folder above the
+/// versioned install folders.
+pub fn resolve_data_dir(path: &Path) -> Option<PathBuf> {
+    let text = path.to_string_lossy();
+    let trimmed = text.trim().trim_matches('"');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let cleaned = PathBuf::from(trimmed);
+    if let Some(found) = data_dir_from_install(&cleaned)
+        .or_else(|| data_dir_at(cleaned.clone()))
+    {
+        return Some(found);
+    }
+    let is_named_folder = cleaned
+        .file_name()
+        .is_some_and(|name| is_eastmoney_folder_name(&name.to_string_lossy()));
+    if is_named_folder {
+        return find_data_dir_under(&cleaned, 3);
+    }
+    None
+}
+
 /// The Eastmoney client's `data` folder, if this computer has one.
 ///
-/// Looks at `DEGENVIEW_EASTMONEY_DATA` first, then the usual install locations. A folder counts
-/// when it has a `BANKUAI` directory with either of the board files in it.
+/// Looks at the folder saved from the watchlist menu, `DEGENVIEW_EASTMONEY_DATA`, then finds the
+/// client wherever it is installed on this computer: its App Paths / uninstall entries in the
+/// registry, the running `mainfree.exe` process, the usual `eastmoney\<version>\data` folders on
+/// every drive, and folders named after Eastmoney under program and user directories. A folder
+/// counts when it holds one of the market files this module reads.
 pub fn client_data_dir() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
+    if let Some(configured) = configured_dir() {
+        if let Some(found) = resolve_data_dir(&configured) {
+            return Some(found);
+        }
+    }
     if let Some(configured) = std::env::var_os(DATA_DIR_ENV) {
-        candidates.push(PathBuf::from(configured));
+        if let Some(found) = resolve_data_dir(Path::new(&configured)) {
+            return Some(found);
+        }
     }
     #[cfg(windows)]
-    {
-        candidates.push(PathBuf::from(r"C:\eastmoney\dfcf\data"));
-        for drive in ['D', 'E', 'F', 'G'] {
-            candidates.push(PathBuf::from(format!(r"{drive}:\eastmoney\dfcf\data")));
+    if let Some(found) = installed_data_dir() {
+        return Some(found);
+    }
+    scan_common_locations()
+}
+
+/// `path` itself or its `data` child, when either looks like the client's data folder.
+fn data_dir_at(path: PathBuf) -> Option<PathBuf> {
+    if is_client_data_dir(&path) {
+        return Some(path);
+    }
+    let nested = path.join("data");
+    if is_client_data_dir(&nested) {
+        return Some(nested);
+    }
+    None
+}
+
+/// The data folder belonging to an install directory or an executable inside it.
+fn data_dir_from_install(path: &Path) -> Option<PathBuf> {
+    let is_executable = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("exe"));
+    let dir = if is_executable || path.is_file() {
+        path.parent()?
+    } else {
+        path
+    };
+    for candidate in [dir.join("data"), dir.to_path_buf()] {
+        if is_client_data_dir(&candidate) {
+            return Some(candidate);
         }
-        for variable in ["ProgramFiles", "ProgramFiles(x86)"] {
+    }
+    // Some layouts keep the executable in a `bin` folder beside `data`.
+    let parent = dir.parent()?;
+    for candidate in [parent.join("data"), parent.to_path_buf()] {
+        if is_client_data_dir(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn installed_data_dir() -> Option<PathBuf> {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+
+    const APP_PATHS: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\mainfree.exe";
+    const APP_PATHS_WOW: &str =
+        r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\mainfree.exe";
+
+    let mut paths = Vec::new();
+    let mut push = |root, key: &str, value: Option<&str>| {
+        if let Some(path) = registry_text(root, key, value).as_deref().and_then(registry_path) {
+            paths.push(path);
+        }
+    };
+    push(HKEY_LOCAL_MACHINE, APP_PATHS, None);
+    push(HKEY_LOCAL_MACHINE, APP_PATHS_WOW, None);
+    for (root, key) in [
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Eastmoney",
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Eastmoney",
+        ),
+        (
+            HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Eastmoney",
+        ),
+    ] {
+        for value in ["DisplayIcon", "UninstallString", "InstallLocation"] {
+            push(root, key, Some(value));
+        }
+    }
+    for path in &paths {
+        if let Some(found) = data_dir_from_install(path) {
+            return Some(found);
+        }
+    }
+    running_client_data_dir()
+}
+
+/// Reads a string value from the registry; `None` reads the key's default value.
+#[cfg(windows)]
+fn registry_text(
+    root: windows_sys::Win32::System::Registry::HKEY,
+    key: &str,
+    value: Option<&str>,
+) -> Option<String> {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{RRF_RT_REG_SZ, RegGetValueW};
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+    let key = wide(key);
+    let value = value.map(wide);
+    let value_ptr = value.as_ref().map_or(std::ptr::null(), |value| value.as_ptr());
+    let mut size = 0_u32;
+    // SAFETY: both strings are NUL-terminated; a null data pointer asks only for the byte size.
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            key.as_ptr(),
+            value_ptr,
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    if status != ERROR_SUCCESS || size == 0 {
+        return None;
+    }
+    let mut buffer = vec![0_u16; (size as usize).div_ceil(2)];
+    let mut size = (buffer.len() * 2) as u32;
+    // SAFETY: `buffer` has the byte size the first call asked for.
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            key.as_ptr(),
+            value_ptr,
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return None;
+    }
+    let length = buffer
+        .iter()
+        .position(|&unit| unit == 0)
+        .unwrap_or(buffer.len());
+    Some(String::from_utf16_lossy(&buffer[..length]))
+}
+
+/// An executable or folder from a registry value, without quotes, arguments or `,0` icon suffix.
+#[cfg(windows)]
+fn registry_path(value: &str) -> Option<PathBuf> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let raw = if let Some(rest) = value.strip_prefix('"') {
+        rest.split('"').next().unwrap_or(rest)
+    } else {
+        value.split(',').next().unwrap_or(value).trim()
+    };
+    (!raw.is_empty()).then(|| PathBuf::from(raw))
+}
+
+/// The data folder beside the running Eastmoney client (`mainfree.exe`), when it is open.
+#[cfg(windows)]
+fn running_client_data_dir() -> Option<PathBuf> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+
+    // SAFETY: the snapshot handle is checked and closed; entry is initialized with its size and
+    // only read/written by the ToolHelp calls that expect it.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        let mut found = None;
+        if Process32FirstW(snapshot, &mut entry) != 0 {
+            loop {
+                let name = wide_text(&entry.szExeFile);
+                if name.eq_ignore_ascii_case("mainfree.exe") {
+                    let process = OpenProcess(
+                        PROCESS_QUERY_LIMITED_INFORMATION,
+                        0,
+                        entry.th32ProcessID,
+                    );
+                    if !process.is_null() {
+                        let mut buffer = vec![0_u16; 32_768];
+                        let mut length = buffer.len() as u32;
+                        if QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut length)
+                            != 0
+                        {
+                            let path = PathBuf::from(String::from_utf16_lossy(
+                                &buffer[..length as usize],
+                            ));
+                            found = data_dir_from_install(&path);
+                        }
+                        CloseHandle(process);
+                    }
+                }
+                if found.is_some() || Process32NextW(snapshot, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snapshot);
+        found
+    }
+}
+
+#[cfg(windows)]
+fn wide_text(text: &[u16]) -> String {
+    let length = text.iter().position(|&unit| unit == 0).unwrap_or(text.len());
+    String::from_utf16_lossy(&text[..length])
+}
+
+/// The usual install folders (`<drive>\eastmoney`, program folders, user app folders) and any
+/// Eastmoney-named folder one or two levels down a drive or program folder.
+fn scan_common_locations() -> Option<PathBuf> {
+    let mut roots = Vec::new();
+    #[cfg(windows)]
+    {
+        for letter in b'C'..=b'Z' {
+            let drive = PathBuf::from(format!("{}:\\", letter as char));
+            if !drive.is_dir() {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&drive) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                if is_eastmoney_folder_name(&entry.file_name().to_string_lossy()) {
+                    roots.push(path);
+                    continue;
+                }
+                // A custom program folder may hold the Eastmoney directory (`Program Files\东财`,
+                // `软件\eastmoney`), so look at its immediate children's names too.
+                let Ok(children) = std::fs::read_dir(&path) else {
+                    continue;
+                };
+                for child in children.flatten() {
+                    let child_path = child.path();
+                    if child_path.is_dir()
+                        && is_eastmoney_folder_name(&child.file_name().to_string_lossy())
+                    {
+                        roots.push(child_path);
+                    }
+                }
+            }
+        }
+        for variable in ["LOCALAPPDATA", "APPDATA"] {
             if let Some(base) = std::env::var_os(variable) {
-                candidates.push(PathBuf::from(base).join("eastmoney").join("dfcf").join("data"));
+                let base = PathBuf::from(base);
+                for relative in [
+                    "eastmoney",
+                    "Eastmoney",
+                    "东方财富",
+                    r"Programs\eastmoney",
+                    r"Programs\Eastmoney",
+                    r"Programs\东方财富",
+                ] {
+                    roots.push(base.join(relative));
+                }
             }
         }
     }
     #[cfg(not(windows))]
-    {
-        if let Some(base) = std::env::var_os("HOME") {
-            candidates.push(PathBuf::from(base).join("eastmoney").join("dfcf").join("data"));
-        }
+    if let Some(base) = std::env::var_os("HOME") {
+        roots.push(PathBuf::from(base).join("eastmoney"));
     }
-    candidates.into_iter().find(|dir| is_client_data_dir(dir))
+    roots
+        .into_iter()
+        .find_map(|root| find_data_dir_under(&root, 3))
+}
+
+fn is_eastmoney_folder_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("eastmoney") || name.contains("东方财富") || name.contains("东财")
+}
+
+/// The client data folder at `root` or within `depth` folder levels below it.
+fn find_data_dir_under(root: &Path, depth: usize) -> Option<PathBuf> {
+    if !root.is_dir() {
+        return None;
+    }
+    if let Some(found) = data_dir_at(root.to_path_buf()) {
+        return Some(found);
+    }
+    if depth == 0 {
+        return None;
+    }
+    let entries = std::fs::read_dir(root).ok()?;
+    let mut children: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    children.sort();
+    children
+        .into_iter()
+        .find_map(|child| find_data_dir_under(&child, depth - 1))
 }
 
 /// Whether `dir` looks like the Eastmoney client's `data` folder: it holds at least one of the
 /// market files this module reads.
 fn is_client_data_dir(dir: &Path) -> bool {
     data_file_in(dir, "BANKUAI", "DayData_BK").is_some()
+        || data_file_in(dir, "BANKUAI", "Min1Data_BK").is_some()
         || data_file_in(dir, "BANKUAI", "Min5Data_BK").is_some()
         || data_file_in(dir, "SHANGHAI", "DayData_SH").is_some()
+        || data_file_in(dir, "SHANGHAI", "Min5Data_SH").is_some()
         || data_file_in(dir, "SHENZHEN", "DayData_SZ").is_some()
+        || data_file_in(dir, "SHENZHEN", "Min5Data_SZ").is_some()
 }
 
 /// Syncs `symbols` from the client data folder on this computer. Only Eastmoney sector boards
