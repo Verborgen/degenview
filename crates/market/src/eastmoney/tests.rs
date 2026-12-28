@@ -337,6 +337,7 @@ fn quotes_are_scaled_by_their_decimal_column_and_fall_back_to_the_previous_close
     assert_eq!(rows["600519.SH"].price, 1500.93);
     assert_eq!(rows["600519.SH"].previous_close, Some(1516.44));
     assert_eq!(rows["600519.SH"].timestamp_ms, Some(1_797_567_600_000));
+    assert_eq!(rows["600519.SH"].volume, Some(2_917_400.0), "lots in shares");
     assert_eq!(rows["000001.SZ"].price, 11.23);
     assert_eq!(rows["000001.SZ"].previous_close, Some(11.20));
     // A suspended share has no last price and quotes its previous close.
@@ -365,6 +366,14 @@ fn an_unknown_market_in_a_batch_is_rejected_and_the_others_are_quoted() {
     assert_eq!(
         fetched.outcome.quotes["600519.SH"].previous_day_price,
         Some(1516.44)
+    );
+    assert_eq!(
+        fetched.outcome.quotes["600519.SH"].volume_24h,
+        Some(2_917_400.0)
+    );
+    assert_eq!(
+        fetched.outcome.quotes["600519.SH"].volume_kind,
+        Some(degenview_market_core::market::quote::VolumeKind::Shares)
     );
     assert_eq!(
         fetched.outcome.quotes["600519.SH"].timestamp_ms,
@@ -420,11 +429,11 @@ fn a_refused_quote_batch_falls_back_to_single_symbol_quotes() {
     rig.http.on_raw("ulist.np/get", 500, "broken", &[]);
     rig.http.on(
         "secid=1.600519",
-        r#"{"rc":0,"data":{"f43":150093,"f59":2,"f60":151644,"f86":1797567600}}"#,
+        r#"{"rc":0,"data":{"f43":150093,"f47":29174,"f59":2,"f60":151644,"f86":1797567600}}"#,
     );
     rig.http.on(
         "secid=0.000001",
-        r#"{"rc":0,"data":{"f43":1123,"f59":2,"f60":1120,"f86":1797567600}}"#,
+        r#"{"rc":0,"data":{"f43":1123,"f47":100000,"f59":2,"f60":1120,"f86":1797567600}}"#,
     );
     let asked = [
         QuoteRequest::plain(DataSource::Eastmoney, "600519.SH"),
@@ -444,17 +453,21 @@ fn a_refused_quote_batch_falls_back_to_single_symbol_quotes() {
         Some(1_797_567_600_000)
     );
     assert_eq!(fetched.outcome.quotes["000001.SZ"].price, 11.23);
+    assert_eq!(
+        fetched.outcome.quotes["000001.SZ"].volume_24h,
+        Some(10_000_000.0)
+    );
     assert!(fetched.outcome.failed.is_empty());
     assert!(fetched.outcome.complete);
     let urls = rig.http.urls();
     assert!(urls[0].starts_with("https://push2.eastmoney.com/api/qt/ulist.np/get?"));
     assert_eq!(
         urls[1],
-        "https://push2.eastmoney.com/api/qt/stock/get?secid=1.600519&fields=f43,f59,f60,f86"
+        "https://push2.eastmoney.com/api/qt/stock/get?secid=1.600519&fields=f43,f47,f59,f60,f86"
     );
     assert_eq!(
         urls[2],
-        "https://push2.eastmoney.com/api/qt/stock/get?secid=0.000001&fields=f43,f59,f60,f86"
+        "https://push2.eastmoney.com/api/qt/stock/get?secid=0.000001&fields=f43,f47,f59,f60,f86"
     );
 }
 

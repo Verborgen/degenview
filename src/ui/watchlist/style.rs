@@ -50,6 +50,34 @@ pub fn column_width(column: WatchlistColumn) -> f32 {
 /// Width of the symbol block, the part that gives way when the panel narrows, that the
 /// panel needs to keep a name legible.
 pub const MIN_NAME_WIDTH: f32 = 78.0;
+/// The narrowest a value column can be dragged, and the widest.
+pub const MIN_COLUMN_WIDTH: f32 = 44.0;
+pub const MAX_COLUMN_WIDTH: f32 = 320.0;
+/// The widest the sidebar can be (the workspace's panel maximum), which caps how wide the
+/// hand-set columns together may grow.
+pub const MAX_PANEL_WIDTH: f32 = 640.0;
+/// The widest the symbol column can be dragged.
+pub const MAX_SYMBOL_WIDTH: f32 = 480.0;
+
+/// A value column's width: the width the person dragged it to, or its default.
+pub fn resolved_column_width(
+    display: &WatchlistDisplaySettings,
+    column: WatchlistColumn,
+) -> f32 {
+    display
+        .custom_column_width(column)
+        .map_or_else(|| column_width(column), |width| width.clamp(MIN_COLUMN_WIDTH, MAX_COLUMN_WIDTH))
+}
+
+/// The symbol column's width: the one dragged by hand, or the minimum the automatic fit starts
+/// from before sharing out the panel's spare room.
+pub fn resolved_symbol_width(display: &WatchlistDisplaySettings) -> f32 {
+    display
+        .symbol_width
+        .map_or(MIN_NAME_WIDTH, |width| {
+            f32::from(width).clamp(MIN_NAME_WIDTH, MAX_SYMBOL_WIDTH)
+        })
+}
 
 /// The room the sidebar's scroll bars take: they are always shown.
 pub const SCROLL_BAR: f32 = 12.0;
@@ -71,7 +99,7 @@ pub fn minimum_panel_width(display: &WatchlistDisplaySettings) -> f32 {
     let values: f32 = display
         .columns
         .iter()
-        .map(|column| column_width(*column) + COLUMN_GAP)
+        .map(|column| resolved_column_width(display, *column) + COLUMN_GAP)
         .sum();
     let chart = if display.shows_chart {
         CHART_WIDTH + CHART_GAP
@@ -81,7 +109,7 @@ pub fn minimum_panel_width(display: &WatchlistDisplaySettings) -> f32 {
     LEADING_INSET
         + logo_size(display)
         + LOGO_GAP
-        + MIN_NAME_WIDTH
+        + resolved_symbol_width(display)
         + chart
         + values
         + TRAILING_INSET

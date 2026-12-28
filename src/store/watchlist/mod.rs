@@ -706,6 +706,26 @@ impl WatchlistStore {
         })
     }
 
+    pub fn set_column_widths(
+        &mut self,
+        list: EntryId,
+        symbol_width: u16,
+        column_widths: Vec<(WatchlistColumn, u16)>,
+    ) -> Result<bool, WatchlistError> {
+        self.modify(list, false, |list| {
+            list.display.symbol_width = Some(symbol_width);
+            list.display.column_widths = column_widths;
+            Ok(())
+        })
+    }
+
+    pub fn reset_column_widths(&mut self, list: EntryId) -> Result<bool, WatchlistError> {
+        self.modify(list, false, |list| {
+            list.display.reset_column_widths();
+            Ok(())
+        })
+    }
+
     pub fn set_shows_description(
         &mut self,
         list: EntryId,

@@ -30,11 +30,23 @@ pub(super) fn content(
         return;
     }
 
-    if let Some(key) = rows::column_header(ui, &list.display) {
+    let mut display = list.display.clone();
+    state.column_resize.apply_to(list.id, &mut display);
+    let header = rows::column_header(ui, list.id, &display, &mut state.column_resize);
+    // The preview may have changed on this frame's drag; rows drawn below follow it at once.
+    state.column_resize.apply_to(list.id, &mut display);
+    if let Some(key) = header.sort {
         let sort = list.display.sort.after_clicking(key);
         actions.push(WatchlistAction::SetSort {
             list: list.id,
             sort,
+        });
+    }
+    if let Some(widths) = header.resize_commit {
+        actions.push(WatchlistAction::SetColumnWidths {
+            list: list.id,
+            symbol_width: widths.symbol,
+            column_widths: widths.columns,
         });
     }
 
@@ -84,7 +96,7 @@ pub(super) fn content(
                     Row::Instrument { item, .. } => {
                         let selected = state.selected_entry == Some(item.id);
                         let style = RowStyle {
-                            display: &list.display,
+                            display: &display,
                             flags: input.flags,
                             quote: input.quote,
                             trend: input.trends.get(&item.instrument.key()),

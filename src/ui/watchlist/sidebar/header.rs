@@ -433,6 +433,14 @@ fn options_menu(
                         shows: !shows,
                     });
                 }
+                if list.display.has_custom_widths() {
+                    kit::menu_separator(ui);
+                    let reset = kit::menu_row(ui, kit::MenuRow::new(tr!("Reset to Defaults")));
+                    if reset.clicked() {
+                        actions.push(WatchlistAction::ResetColumnWidths { list: list.id });
+                        ui.close();
+                    }
+                }
             },
         );
 

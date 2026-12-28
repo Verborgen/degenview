@@ -22,8 +22,9 @@ pub(super) const QUOTE_URL: &str = "https://push2.eastmoney.com/api/qt/ulist.np/
 /// The per-symbol quote endpoint. It stays reachable when the batch `ulist.np` endpoint is
 /// refused, so it is the fallback for watchlist prices.
 pub(super) const QUOTE_SINGLE_URL: &str = "https://push2.eastmoney.com/api/qt/stock/get";
-/// The single quote's columns: price, decimals, previous close, and the quote's Unix timestamp.
-pub(super) const QUOTE_SINGLE_FIELDS: &str = "f43,f59,f60,f86";
+/// The single quote's columns: price, volume in lots, decimals, previous close, and the quote's
+/// Unix timestamp.
+pub(super) const QUOTE_SINGLE_FIELDS: &str = "f43,f47,f59,f60,f86";
 pub(super) const SEARCH_URL: &str = "https://searchapi.eastmoney.com/api/suggest/get";
 pub(super) const SEARCH_TOKEN: &str = "D43BF722C8E33BDC906FB84D85E326E8";
 
@@ -208,10 +209,13 @@ pub(super) fn parse_klines(body: &str, base: Timeframe) -> Result<Vec<Kline>, Pr
     Ok(candles)
 }
 
-/// One quote row: the price, the previous close where it has one, and the quote's timestamp.
+/// One quote row: the price, the previous close where it has one, the session's volume in shares,
+/// and the quote's timestamp.
 pub(super) struct QuoteRow {
     pub price: f64,
     pub previous_close: Option<f64>,
+    /// The session's volume in shares (Eastmoney reports lots of 100).
+    pub volume: Option<f64>,
     pub timestamp_ms: Option<i64>,
 }
 
@@ -272,6 +276,9 @@ pub(super) fn parse_quotes(body: &str) -> Result<HashMap<String, QuoteRow>, Prov
         let Some(price) = price else {
             continue;
         };
+        let volume = number(row.get("f5"))
+            .filter(|lots| lots.is_finite() && *lots > 0.0)
+            .map(|lots| lots * 100.0);
         let timestamp_ms = number(row.get("f124"))
             .filter(|seconds| *seconds > 0.0)
             .map(|seconds| (seconds as i64).saturating_mul(1_000));
@@ -280,6 +287,7 @@ pub(super) fn parse_quotes(body: &str) -> Result<HashMap<String, QuoteRow>, Prov
             QuoteRow {
                 price,
                 previous_close,
+                volume,
                 timestamp_ms,
             },
         );
@@ -287,8 +295,9 @@ pub(super) fn parse_quotes(body: &str) -> Result<HashMap<String, QuoteRow>, Prov
     Ok(quotes)
 }
 
-/// One single-symbol quote answer (`api/qt/stock/get`): `f43` price, `f59` decimals, `f60`
-/// previous close and `f86` the quote's Unix timestamp. `None` when the symbol has no price.
+/// One single-symbol quote answer (`api/qt/stock/get`): `f43` price, `f47` volume in lots, `f59`
+/// decimals, `f60` previous close and `f86` the quote's Unix timestamp. `None` when the symbol has
+/// no price.
 pub(super) fn parse_single_quote(body: &str) -> Result<Option<QuoteRow>, ProviderError> {
     let value = json(DataSource::Eastmoney, body)?;
     let rc = whole(value.get("rc")).unwrap_or(0);
@@ -319,12 +328,16 @@ pub(super) fn parse_single_quote(body: &str) -> Result<Option<QuoteRow>, Provide
     let Some(price) = price else {
         return Ok(None);
     };
+    let volume = number(data.get("f47"))
+        .filter(|lots| lots.is_finite() && *lots > 0.0)
+        .map(|lots| lots * 100.0);
     let timestamp_ms = number(data.get("f86"))
         .filter(|seconds| *seconds > 0.0)
         .map(|seconds| (seconds as i64).saturating_mul(1_000));
     Ok(Some(QuoteRow {
         price,
         previous_close,
+        volume,
         timestamp_ms,
     }))
 }

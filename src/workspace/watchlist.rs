@@ -412,6 +412,20 @@ impl ChartWorkspace {
                         let result = store.set_column(list, column, visible).map(|_| ());
                         report_watchlist(&mut self.watchlist_pane.notice, result);
                     }
+                    WatchlistAction::SetColumnWidths {
+                        list,
+                        symbol_width,
+                        column_widths,
+                    } => {
+                        let result = store
+                            .set_column_widths(list, symbol_width, column_widths)
+                            .map(|_| ());
+                        report_watchlist(&mut self.watchlist_pane.notice, result);
+                    }
+                    WatchlistAction::ResetColumnWidths { list } => {
+                        let result = store.reset_column_widths(list).map(|_| ());
+                        report_watchlist(&mut self.watchlist_pane.notice, result);
+                    }
                     WatchlistAction::SetShowsDescription { list, shows } => {
                         let result = store.set_shows_description(list, shows).map(|_| ());
                         report_watchlist(&mut self.watchlist_pane.notice, result);

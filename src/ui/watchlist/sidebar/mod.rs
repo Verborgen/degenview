@@ -124,6 +124,16 @@ pub enum WatchlistAction {
         column: WatchlistColumn,
         visible: bool,
     },
+    /// Widths chosen by dragging column edges in the header.
+    SetColumnWidths {
+        list: EntryId,
+        symbol_width: u16,
+        column_widths: Vec<(WatchlistColumn, u16)>,
+    },
+    /// Back to the automatic fit that shares the panel's spare width between all columns.
+    ResetColumnWidths {
+        list: EntryId,
+    },
     SetShowsDescription {
         list: EntryId,
         shows: bool,
@@ -272,6 +282,8 @@ pub struct WatchlistSidebarState {
     /// The market the detail card drew this frame, for the volume feed.
     detail_demand: Option<InstrumentId>,
     drag: Option<Drag>,
+    /// Live column-edge dragging and its preview widths.
+    column_resize: crate::ui::watchlist::rows::ColumnResizeState,
     synced_focus: Option<String>,
     synced_list: Option<EntryId>,
     /// Markets of the rows drawn this frame, for the quote feed.
@@ -305,6 +317,7 @@ impl Default for WatchlistSidebarState {
             summary: SummaryState::default(),
             detail_demand: None,
             drag: None,
+            column_resize: Default::default(),
             synced_focus: None,
             synced_list: None,
             demand: Vec::new(),

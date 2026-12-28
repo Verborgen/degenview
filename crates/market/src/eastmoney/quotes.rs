@@ -13,7 +13,7 @@ use super::wire::{
 use crate::error::ProviderError;
 use crate::venue::quotes::{Fetched, Outcome, QuoteRequest, QuoteSource};
 use degenview_market_core::exchange::Market;
-use degenview_market_core::market::quote::SourceQuote;
+use degenview_market_core::market::quote::{SourceQuote, VolumeKind};
 
 /// The most markets one `ulist.np` request carries.
 const BATCH: usize = 100;
@@ -25,6 +25,8 @@ fn insert_row(outcome: &mut Outcome, symbol: String, row: &super::wire::QuoteRow
         SourceQuote {
             price: row.price,
             previous_day_price: row.previous_close,
+            volume_24h: row.volume,
+            volume_kind: row.volume.map(|_| VolumeKind::Shares),
             timestamp_ms: row.timestamp_ms,
             ..SourceQuote::default()
         },

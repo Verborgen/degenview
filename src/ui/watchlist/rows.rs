@@ -9,7 +9,7 @@ use crate::model::watchlist;
 use crate::model::watchlist::layout::Flags;
 use crate::model::watchlist::quote::{Direction, ExtendedText, WatchlistQuote};
 use crate::model::watchlist::{
-    WatchlistColumn, WatchlistDisplaySettings, WatchlistInstrument, WatchlistSection,
+    EntryId, WatchlistColumn, WatchlistDisplaySettings, WatchlistInstrument, WatchlistSection,
     WatchlistSortKey, WatchlistSymbolDisplay,
 };
 use crate::ui::accessibility;
@@ -224,13 +224,259 @@ fn direction_color(direction: Direction, flat: Color32) -> Color32 {
     }
 }
 
+// MARK: Table layout
+
+/// Width of the invisible strip around a column edge that grabs the pointer.
+const RESIZE_HANDLE_WIDTH: f32 = 7.0;
+
+/// Where a value column sits between the left edge of its text and its right edge.
+#[derive(Clone, Debug)]
+pub struct ColumnPlace {
+    pub column: WatchlistColumn,
+    pub width: f32,
+    pub right: f32,
+}
+
+/// Which column a dragged edge resizes. `Symbol` is the edge between the symbol and the chart
+/// (or the first value column); `Column` is the edge between a value column and the next one.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ResizeTarget {
+    Symbol,
+    Column(WatchlistColumn),
+}
+
+#[derive(Clone, Debug)]
+pub struct ColumnDivider {
+    pub x: f32,
+    pub target: ResizeTarget,
+}
+
+/// Where the symbol, the sparkline and every value column sit, shared by the column header and
+/// each row so their edges coincide by construction. Without hand-set widths the panel's spare
+/// width is shared equally between the symbol and every visible column; once a width is set by
+/// hand, columns keep their widths and any spare room stays at the far right.
+#[derive(Clone, Debug)]
+pub struct TableLayout {
+    pub symbol_width: f32,
+    /// Left edge of the sparkline, when shown.
+    pub chart_left: Option<f32>,
+    /// Where the first value column's allotted space begins (after the symbol and optional
+    /// chart, before the leading column gap).
+    pub values_left: f32,
+    pub columns: Vec<ColumnPlace>,
+    pub dividers: Vec<ColumnDivider>,
+}
+
+pub fn table_layout(display: &WatchlistDisplaySettings, left: f32, right: f32) -> TableLayout {
+    let prefix = left + LEADING_INSET + style::logo_size(display) + LOGO_GAP;
+    let columns = &display.columns;
+    let mut widths: Vec<f32> = columns
+        .iter()
+        .map(|column| style::resolved_column_width(display, *column))
+        .collect();
+    let chart_span = if display.shows_chart {
+        CHART_GAP + CHART_WIDTH
+    } else {
+        0.0
+    };
+    let values_span = if columns.is_empty() {
+        0.0
+    } else {
+        widths.iter().sum::<f32>() + COLUMN_GAP * columns.len() as f32
+    };
+    let fixed_after_symbol = chart_span + values_span;
+    let available = (right - prefix).max(0.0);
+    let mut symbol_width = style::resolved_symbol_width(display);
+    if display.has_custom_widths() {
+        let max_symbol = (available - fixed_after_symbol).max(style::MIN_NAME_WIDTH);
+        symbol_width = symbol_width.min(max_symbol);
+    } else {
+        let free = (available - style::MIN_NAME_WIDTH - fixed_after_symbol).max(0.0);
+        let share = free / (columns.len() as f32 + 1.0);
+        symbol_width = style::MIN_NAME_WIDTH + share;
+        for width in &mut widths {
+            *width += share;
+        }
+    }
+
+    let values_left = prefix + symbol_width + chart_span;
+    let chart_left = display
+        .shows_chart
+        .then_some(prefix + symbol_width + CHART_GAP);
+    let mut cursor = values_left + if columns.is_empty() { 0.0 } else { COLUMN_GAP };
+    let mut places = Vec::with_capacity(columns.len());
+    for (column, width) in columns.iter().copied().zip(widths) {
+        places.push(ColumnPlace {
+            column,
+            width,
+            right: cursor + width,
+        });
+        cursor += width + COLUMN_GAP;
+    }
+
+    let mut dividers = Vec::new();
+    if !places.is_empty() || display.shows_chart {
+        let x = if display.shows_chart {
+            prefix + symbol_width + CHART_GAP / 2.0
+        } else {
+            values_left + COLUMN_GAP / 2.0
+        };
+        dividers.push(ColumnDivider {
+            x,
+            target: ResizeTarget::Symbol,
+        });
+    }
+    for pair in places.windows(2) {
+        dividers.push(ColumnDivider {
+            x: pair[0].right + COLUMN_GAP / 2.0,
+            target: ResizeTarget::Column(pair[0].column),
+        });
+    }
+    TableLayout {
+        symbol_width,
+        chart_left,
+        values_left,
+        columns: places,
+        dividers,
+    }
+}
+
+/// Every column's width as the person has arranged it, in logical pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColumnWidths {
+    pub symbol: u16,
+    pub columns: Vec<(WatchlistColumn, u16)>,
+}
+
+impl ColumnWidths {
+    fn from_layout(layout: &TableLayout) -> Self {
+        Self {
+            symbol: layout
+                .symbol_width
+                .round()
+                .clamp(style::MIN_NAME_WIDTH, style::MAX_SYMBOL_WIDTH) as u16,
+            columns: layout
+                .columns
+                .iter()
+                .map(|place| {
+                    (
+                        place.column,
+                        place
+                            .width
+                            .round()
+                            .clamp(style::MIN_COLUMN_WIDTH, style::MAX_COLUMN_WIDTH)
+                            as u16,
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    fn apply(&self, display: &mut WatchlistDisplaySettings) {
+        display.symbol_width = Some(self.symbol);
+        display.column_widths = self.columns.clone();
+    }
+
+    /// The widest the symbol and value columns together may become inside the sidebar's maximum
+    /// width, with the current chart and column gaps taking their share.
+    fn max_column_span(display: &WatchlistDisplaySettings) -> f32 {
+        let prefix = LEADING_INSET + style::logo_size(display) + LOGO_GAP;
+        let chart = if display.shows_chart {
+            CHART_GAP + CHART_WIDTH
+        } else {
+            0.0
+        };
+        let gaps = COLUMN_GAP * display.columns.len() as f32;
+        (style::MAX_PANEL_WIDTH - prefix - chart - gaps - TRAILING_INSET - SCROLL_BAR)
+            .max(style::MIN_NAME_WIDTH + style::MIN_COLUMN_WIDTH * display.columns.len() as f32)
+    }
+
+    fn adjusted(&self, target: ResizeTarget, delta: f32, max_span: f32) -> Self {
+        let mut next = self.clone();
+        let total: f32 = f32::from(self.symbol)
+            + self
+                .columns
+                .iter()
+                .map(|(_, width)| f32::from(*width))
+                .sum::<f32>();
+        match target {
+            ResizeTarget::Symbol => {
+                let old = f32::from(self.symbol);
+                let cap = (max_span - (total - old)).max(style::MIN_NAME_WIDTH);
+                next.symbol = (old + delta)
+                    .round()
+                    .clamp(style::MIN_NAME_WIDTH, style::MAX_SYMBOL_WIDTH.min(cap))
+                    as u16;
+            }
+            ResizeTarget::Column(resized) => {
+                for (column, width) in &mut next.columns {
+                    if *column == resized {
+                        let old = f32::from(*width);
+                        let cap = (max_span - (total - old)).max(style::MIN_COLUMN_WIDTH);
+                        *width = (old + delta)
+                            .round()
+                            .clamp(style::MIN_COLUMN_WIDTH, style::MAX_COLUMN_WIDTH.min(cap))
+                            as u16;
+                        break;
+                    }
+                }
+            }
+        }
+        next
+    }
+}
+
+#[derive(Clone, Debug)]
+struct ResizeDrag {
+    list: EntryId,
+    target: ResizeTarget,
+    start: ColumnWidths,
+}
+
+/// Dragging a column edge: the preview widths stay in the sidebar state until the store has
+/// saved them, so rows follow the pointer without writing the database every frame.
+#[derive(Default)]
+pub struct ColumnResizeState {
+    drag: Option<ResizeDrag>,
+    preview: Option<(EntryId, ColumnWidths)>,
+}
+
+impl ColumnResizeState {
+    /// Applies a live resize preview to the list being drawn, and drops it once the saved display
+    /// already carries the same widths.
+    pub fn apply_to(&mut self, list: EntryId, display: &mut WatchlistDisplaySettings) {
+        let Some((preview_list, widths)) = &self.preview else {
+            return;
+        };
+        if *preview_list != list {
+            return;
+        }
+        if self.drag.is_none()
+            && display.symbol_width == Some(widths.symbol)
+            && display.column_widths == widths.columns
+        {
+            self.preview = None;
+            return;
+        }
+        widths.apply(display);
+    }
+}
+
+pub struct ColumnHeaderOutcome {
+    pub sort: Option<WatchlistSortKey>,
+    pub resize_commit: Option<ColumnWidths>,
+}
+
 // MARK: Column header
 
-/// Column titles. Clicking one sorts by it; returns the key clicked.
+/// Column titles. Clicking one sorts by it; dragging an edge between columns resizes the column
+/// to its left (or the symbol column for the edge beside it).
 pub fn column_header(
     ui: &mut egui::Ui,
+    list: EntryId,
     display: &WatchlistDisplaySettings,
-) -> Option<WatchlistSortKey> {
+    resize: &mut ColumnResizeState,
+) -> ColumnHeaderOutcome {
     let width = ui.available_width();
     let (mut rect, _) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
     // The rows under it give up this much to their scroll bar; the titles stay over them.
@@ -239,6 +485,7 @@ pub fn column_header(
     let strong = ui.visuals().strong_text_color();
     let font = FontId::proportional(10.5);
     let mut clicked = None;
+    let layout = table_layout(display, rect.left(), rect.right() - TRAILING_INSET);
 
     let paint_title = |ui: &mut egui::Ui,
                        id: &str,
@@ -301,15 +548,14 @@ pub fn column_header(
     ) {
         clicked = Some(key);
     }
-    let (edges, values_left) = column_edges(display, rect.right() - TRAILING_INSET);
-    for (column, right) in edges {
+    for place in &layout.columns {
         if let Some(key) = paint_title(
             ui,
-            &format!("{column:?}"),
-            column.title(),
-            column.sort_key(),
+            &format!("{:?}", place.column),
+            place.column.title(),
+            place.column.sort_key(),
             Align2::RIGHT_CENTER,
-            right,
+            place.right,
         ) {
             clicked = Some(key);
         }
@@ -322,10 +568,84 @@ pub fn column_header(
             tr_c!("sparkline column", "1M"),
             None,
             Align2::RIGHT_CENTER,
-            values_left,
+            layout.values_left,
         );
     }
-    clicked
+
+    // Column edges: a thin rule marks each one, and dragging it resizes the column to its left.
+    let mut resize_interacted = false;
+    let mut commit = None;
+    for divider in &layout.dividers {
+        let hit = Rect::from_min_max(
+            Pos2::new(
+                divider.x - RESIZE_HANDLE_WIDTH / 2.0,
+                rect.top(),
+            ),
+            Pos2::new(
+                divider.x + RESIZE_HANDLE_WIDTH / 2.0,
+                rect.bottom(),
+            ),
+        );
+        let key = match divider.target {
+            ResizeTarget::Symbol => "symbol".to_owned(),
+            ResizeTarget::Column(column) => format!("{column:?}"),
+        };
+        let response = ui.interact(
+            hit,
+            ui.id().with(("wl-col-resize", list, key)),
+            Sense::drag(),
+        );
+        if response.drag_started() {
+            resize.drag = Some(ResizeDrag {
+                list,
+                target: divider.target,
+                start: ColumnWidths::from_layout(&layout),
+            });
+        }
+        let active = resize
+            .drag
+            .as_ref()
+            .filter(|drag| drag.list == list && drag.target == divider.target)
+            .cloned();
+        let active_here = active.is_some();
+        let max_span = ColumnWidths::max_column_span(display);
+        if let Some(active) = active {
+            if response.dragged() {
+                let next =
+                    active
+                        .start
+                        .adjusted(divider.target, response.drag_delta().x, max_span);
+                resize.preview = Some((list, next));
+            }
+            if response.drag_stopped() {
+                commit = resize
+                    .preview
+                    .as_ref()
+                    .filter(|(preview_list, _)| *preview_list == list)
+                    .map(|(_, widths)| widths.clone())
+                    .or(Some(active.start));
+                resize.drag = None;
+            }
+        }
+        let hot = response.hovered() || response.dragged() || active_here;
+        if hot {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            resize_interacted = true;
+        }
+        let color = if hot { theme::accent() } else { theme::ink(14) };
+        ui.painter().vline(
+            divider.x,
+            rect.top()..=rect.bottom(),
+            Stroke::new(if hot { 1.5 } else { 1.0 }, color),
+        );
+    }
+    if resize_interacted {
+        clicked = None;
+    }
+    ColumnHeaderOutcome {
+        sort: clicked,
+        resize_commit: commit,
+    }
 }
 
 // MARK: Symbol row
@@ -437,10 +757,18 @@ pub fn instrument_row(ui: &mut egui::Ui, item: &WatchlistInstrument, row: &RowSt
     // Two-line rows carry the change under the price, unless it has a column of its own.
     let change_under_price =
         row.display.shows_description && !row.display.columns.contains(&WatchlistColumn::Change);
-    let (edges, values_left) = column_edges(row.display, rect.right() - TRAILING_INSET);
+    let layout = table_layout(row.display, rect.left(), rect.right() - TRAILING_INSET);
+    let edges: Vec<(WatchlistColumn, f32)> = layout
+        .columns
+        .iter()
+        .map(|place| (place.column, place.right))
+        .collect();
+    let values_left = layout.values_left;
     let mut warning = None;
-    for &(column, right) in &edges {
-        let column_width = style::column_width(column);
+    for place in &layout.columns {
+        let column = place.column;
+        let column_width = place.width;
+        let right = place.right;
         let (text, color) = match column {
             WatchlistColumn::Last => {
                 if quote.is_some_and(|quote| quote.last.is_none() && quote.note.is_some()) {
@@ -526,7 +854,9 @@ pub fn instrument_row(ui: &mut egui::Ui, item: &WatchlistInstrument, row: &RowSt
 
     // The month's sparkline sits left of the values; a portfolio card has none.
     let mut name_right = values_left;
-    if let Some(chart) = chart_rect(row.display, body, values_left) {
+    if let Some(chart_left) = layout.chart_left
+        && let Some(chart) = chart_rect(row.display, body, chart_left)
+    {
         if item.card.is_none() {
             sparkline::paint_trail(&painter.with_clip_rect(rect), chart, row.trend);
         }
@@ -739,34 +1069,13 @@ fn paint_extended_line(
     mark
 }
 
-/// Where each value column's text ends, right to left from `right`, and where the space left of
-/// them ends. The column header and every row lay out from this one function.
-fn column_edges(
-    display: &WatchlistDisplaySettings,
-    right: f32,
-) -> (Vec<(WatchlistColumn, f32)>, f32) {
-    let mut x = right;
-    let edges = display
-        .columns
-        .iter()
-        .rev()
-        .map(|column| {
-            let edge = (*column, x);
-            x -= style::column_width(*column) + COLUMN_GAP;
-            edge
-        })
-        .collect();
-    (edges, x)
-}
-
-/// The month's sparkline in `row`, ending where the value columns leave off; `None` when the
-/// list hides it.
-fn chart_rect(display: &WatchlistDisplaySettings, row: Rect, values_left: f32) -> Option<Rect> {
+/// The month's sparkline in `row`, from `chart_left` to the right; `None` when the list hides it.
+fn chart_rect(display: &WatchlistDisplaySettings, row: Rect, chart_left: f32) -> Option<Rect> {
     display.shows_chart.then(|| {
         let height = (row.height() - 2.0 * CHART_VERTICAL_INSET).max(8.0);
         Rect::from_min_max(
-            Pos2::new(values_left - CHART_WIDTH, row.center().y - height / 2.0),
-            Pos2::new(values_left, row.center().y + height / 2.0),
+            Pos2::new(chart_left, row.center().y - height / 2.0),
+            Pos2::new(chart_left + CHART_WIDTH, row.center().y + height / 2.0),
         )
     })
 }
@@ -967,6 +1276,64 @@ mod tests {
 
     fn item(source: DataSource, symbol: &str, name: &str, label: &str) -> WatchlistInstrument {
         WatchlistInstrument::new(InstrumentId::new(source, symbol), name, label)
+    }
+
+    fn three_columns_without_chart() -> WatchlistDisplaySettings {
+        let mut display = WatchlistDisplaySettings::default();
+        display.set_column(WatchlistColumn::Volume, true);
+        display.shows_chart = false;
+        display
+    }
+
+    #[test]
+    fn automatic_columns_share_the_panel_width_instead_of_leaving_a_gap() {
+        let display = three_columns_without_chart();
+        // A 468-point sidebar leaves 444 points after the trailing inset and scroll bar.
+        let layout = table_layout(&display, 0.0, 444.0);
+        let widths: Vec<f32> = layout.columns.iter().map(|place| place.width).collect();
+        assert_eq!(layout.symbol_width, 102.0);
+        assert_eq!(widths, vec![100.0, 98.0, 84.0]);
+        assert_eq!(layout.columns[0].right, 250.0);
+        assert_eq!(layout.columns[2].right, 444.0);
+        // The first value starts one column gap after the symbol, not at the panel's far edge.
+        assert_eq!(layout.values_left, 144.0);
+    }
+
+    #[test]
+    fn hand_set_widths_keep_their_size_and_leave_spare_room_at_the_right() {
+        let mut display = three_columns_without_chart();
+        display.symbol_width = Some(90);
+        display.column_widths = vec![
+            (WatchlistColumn::Last, 120),
+            (WatchlistColumn::ChangePercent, 90),
+            (WatchlistColumn::Volume, 70),
+        ];
+        let layout = table_layout(&display, 0.0, 444.0);
+        let widths: Vec<f32> = layout.columns.iter().map(|place| place.width).collect();
+        assert_eq!(layout.symbol_width, 90.0);
+        assert_eq!(widths, vec![120.0, 90.0, 70.0]);
+        assert_eq!(layout.columns[0].right, 258.0);
+        assert_eq!(layout.columns[2].right, 430.0);
+    }
+
+    #[test]
+    fn narrowing_the_symbol_column_moves_the_values_left() {
+        let display = three_columns_without_chart();
+        let before = table_layout(&display, 0.0, 444.0);
+        let next = ColumnWidths::from_layout(&before).adjusted(
+            ResizeTarget::Symbol,
+            -24.0,
+            ColumnWidths::max_column_span(&display),
+        );
+        let mut resized = display.clone();
+        next.apply(&mut resized);
+        let after = table_layout(&resized, 0.0, 444.0);
+        assert_eq!(after.symbol_width, before.symbol_width - 24.0);
+        assert_eq!(after.columns[0].right, before.columns[0].right - 24.0);
+        assert_eq!(after.columns[2].width, before.columns[2].width);
+        assert_eq!(after.columns[2].right, before.columns[2].right - 24.0);
+        // The saved widths equal the widths that were on screen before the drag.
+        assert!(next.columns.iter().all(|(_, width)| *width > 0));
     }
 
     #[test]

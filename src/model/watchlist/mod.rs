@@ -329,6 +329,11 @@ pub struct WatchlistDisplaySettings {
     pub shows_chart: bool,
     /// Whether rows lead with the company name (default) or only the ticker symbol.
     pub symbol_display: WatchlistSymbolDisplay,
+    /// Width of the symbol column in logical pixels, once the person has dragged its edge.
+    /// `None` keeps the automatic fit that shares the panel's extra width between all columns.
+    pub symbol_width: Option<u16>,
+    /// Widths of value columns in logical pixels, once the person has dragged an edge.
+    pub column_widths: Vec<(WatchlistColumn, u16)>,
 }
 
 impl Default for WatchlistDisplaySettings {
@@ -339,6 +344,8 @@ impl Default for WatchlistDisplaySettings {
             shows_description: true,
             shows_chart: true,
             symbol_display: WatchlistSymbolDisplay::default(),
+            symbol_width: None,
+            column_widths: Vec::new(),
         }
     }
 }
@@ -361,6 +368,26 @@ impl WatchlistDisplaySettings {
             })
             .collect();
     }
+
+    /// A column's width chosen by dragging its edge, in logical pixels, if the person has set one.
+    pub fn custom_column_width(&self, column: WatchlistColumn) -> Option<f32> {
+        self.column_widths
+            .iter()
+            .rev()
+            .find(|(candidate, _)| *candidate == column)
+            .map(|(_, width)| f32::from(*width))
+            .filter(|width| width.is_finite() && *width > 0.0)
+    }
+
+    /// Whether any column has been resized by hand, which turns off the automatic fit.
+    pub fn has_custom_widths(&self) -> bool {
+        self.symbol_width.is_some() || !self.column_widths.is_empty()
+    }
+
+    pub fn reset_column_widths(&mut self) {
+        self.symbol_width = None;
+        self.column_widths.clear();
+    }
 }
 
 /// [`WatchlistDisplaySettings`] as it is stored. A build refuses every watchlist when one holds
@@ -378,6 +405,10 @@ struct StoredDisplay {
     /// Ascending or not, while the list is sorted by extended hours; `sort` is then Manual.
     #[serde(skip_serializing_if = "Option::is_none")]
     extended_hours_ascending: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    symbol_width: Option<u16>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    column_widths: Vec<(WatchlistColumn, u16)>,
 }
 
 impl Default for StoredDisplay {
@@ -403,6 +434,8 @@ impl From<WatchlistDisplaySettings> for StoredDisplay {
             extended_hours_ascending: by_extended.then_some(display.sort.ascending),
             shows_description: display.shows_description,
             shows_chart: display.shows_chart,
+            symbol_width: display.symbol_width,
+            column_widths: display.column_widths,
         }
     }
 }
@@ -425,6 +458,8 @@ impl From<StoredDisplay> for WatchlistDisplaySettings {
             // Persisted separately in the `watchlist.symbolDisplay` setting so older builds never
             // strip it when re-saving a watchlist.
             symbol_display: WatchlistSymbolDisplay::default(),
+            symbol_width: stored.symbol_width,
+            column_widths: stored.column_widths,
         };
         if stored.shows_extended_hours {
             display.set_column(WatchlistColumn::ExtendedHours, true);
