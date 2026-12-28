@@ -22,6 +22,12 @@ pub(super) const QUOTE_URL: &str = "https://push2.eastmoney.com/api/qt/ulist.np/
 /// The per-symbol quote endpoint. It stays reachable when the batch `ulist.np` endpoint is
 /// refused, so it is the fallback for watchlist prices.
 pub(super) const QUOTE_SINGLE_URL: &str = "https://push2.eastmoney.com/api/qt/stock/get";
+/// Tencent's batched quote endpoint, used when Eastmoney's quote hosts are unreachable.
+pub(super) const QUOTE_TENCENT_URL: &str = "https://qt.gtimg.cn/q=";
+pub(super) const TENCENT_HEADERS: [(&str, &str); 2] = [
+    ("User-Agent", USER_AGENT),
+    ("Referer", "https://gu.qq.com/"),
+];
 /// The single quote's columns: price, volume in lots, decimals, previous close, and the quote's
 /// Unix timestamp.
 pub(super) const QUOTE_SINGLE_FIELDS: &str = "f43,f47,f59,f60,f86";
@@ -340,6 +346,105 @@ pub(super) fn parse_single_quote(body: &str) -> Result<Option<QuoteRow>, Provide
         volume,
         timestamp_ms,
     }))
+}
+
+/// Tencent's `q=` key for a mainland stock or index (`sh600519`, `sz300133`, `sh000001`).
+/// Eastmoney's sector boards (`BK1222`) have no equivalent here.
+pub(super) fn tencent_code(symbol: &str) -> Option<String> {
+    let canonical = grammar::eastmoney::canonical(symbol);
+    if grammar::eastmoney::is_board(&canonical) {
+        return None;
+    }
+    let (code, exchange) = canonical.split_once('.')?;
+    if code.len() != 6 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let prefix = match exchange {
+        "SH" => "sh",
+        "SZ" => "sz",
+        "BJ" => "bj",
+        _ => return None,
+    };
+    Some(format!("{prefix}{code}"))
+}
+
+fn symbol_of_tencent(key: &str) -> Option<String> {
+    let key = key.trim();
+    if key.len() != 8 {
+        return None;
+    }
+    let (prefix, code) = key.split_at(2);
+    if !code.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let exchange = match prefix.to_ascii_lowercase().as_str() {
+        "sh" => "SH",
+        "sz" => "SZ",
+        "bj" => "BJ",
+        _ => return None,
+    };
+    Some(format!("{code}.{exchange}"))
+}
+
+fn parse_tencent_timestamp(stamp: &str) -> Option<i64> {
+    let stamp = stamp.trim();
+    if stamp.len() != 14 || !stamp.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let wall = parse_timestamp(&format!(
+        "{}-{}-{} {}:{}:{}",
+        &stamp[0..4],
+        &stamp[4..6],
+        &stamp[6..8],
+        &stamp[8..10],
+        &stamp[10..12],
+        &stamp[12..14]
+    ))?;
+    Some(SHANGHAI_ZONE.utc_ms(wall))
+}
+
+/// Tencent's batched quote answer: `v_sh600519="1~name~code~price~prev_close~open~volume_lots~…
+/// ~YYYYMMDDHHMMSS~change~change_percent~high~low~…";`. Names are GBK (decoded lossily); only
+/// ASCII numeric fields are read. Keys are this venue's ids, so Eastmoney boards simply stay out.
+pub(super) fn parse_tencent_quotes(body: &str) -> HashMap<String, QuoteRow> {
+    let mut quotes = HashMap::new();
+    for part in body.split(';') {
+        let Some((name, value)) = part.trim().split_once('=') else {
+            continue;
+        };
+        let Some(key) = name.trim().strip_prefix("v_") else {
+            continue;
+        };
+        let Some(symbol) = symbol_of_tencent(key) else {
+            continue;
+        };
+        let value = value.trim().trim_matches('"');
+        let fields: Vec<&str> = value.split('~').collect();
+        if fields.len() <= 30 {
+            continue;
+        }
+        let previous_close = parse_price(fields[4]).filter(|close| *close > 0.0);
+        let price = parse_price(fields[3])
+            .filter(|price| *price > 0.0)
+            .or(previous_close);
+        let Some(price) = price else {
+            continue;
+        };
+        let volume = parse_price(fields[6])
+            .filter(|lots| lots.is_finite() && *lots > 0.0)
+            .map(|lots| lots * 100.0);
+        let timestamp_ms = parse_tencent_timestamp(fields[30]);
+        quotes.insert(
+            symbol,
+            QuoteRow {
+                price,
+                previous_close,
+                volume,
+                timestamp_ms,
+            },
+        );
+    }
+    quotes
 }
 
 /// One row of the suggest service's table, its fields as strings.

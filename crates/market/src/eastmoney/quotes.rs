@@ -7,13 +7,17 @@
 
 use super::Eastmoney;
 use super::wire::{
-    QUOTE_FIELDS, QUOTE_SINGLE_FIELDS, QUOTE_SINGLE_URL, QUOTE_URL, get, parse_quotes,
-    parse_single_quote, secid,
+    QUOTE_FIELDS, QUOTE_SINGLE_FIELDS, QUOTE_SINGLE_URL, QUOTE_TENCENT_URL, QUOTE_URL,
+    TENCENT_HEADERS, get, parse_quotes, parse_single_quote, parse_tencent_quotes, secid,
+    tencent_code,
 };
 use crate::error::ProviderError;
+use crate::ports::archive::Series;
+use crate::ports::http::{Http, Request};
 use crate::venue::quotes::{Fetched, Outcome, QuoteRequest, QuoteSource};
 use degenview_market_core::exchange::Market;
 use degenview_market_core::market::quote::{SourceQuote, VolumeKind};
+use degenview_market_core::{DataSource, Timeframe};
 
 /// The most markets one `ulist.np` request carries.
 const BATCH: usize = 100;
@@ -33,6 +37,41 @@ fn insert_row(outcome: &mut Outcome, symbol: String, row: &super::wire::QuoteRow
     );
 }
 
+impl Eastmoney {
+    /// A sector board's quote read from the local daily archive when every quote host is down:
+    /// the newest kept daily close, previous close and volume. Only candles kept for Eastmoney
+    /// itself are used, so this never invents a quote.
+    fn archived_quote(&self, symbol: &str) -> Option<super::wire::QuoteRow> {
+        if !degenview_market_core::market::grammar::eastmoney::is_board(symbol) {
+            return None;
+        }
+        let key = Series {
+            source: DataSource::Eastmoney,
+            symbol: symbol.to_owned(),
+            length: Timeframe::DAY_1,
+        };
+        let candles = self.archive.candles(&key, i64::MIN, i64::MAX, 2).ok()?;
+        let last = candles.last()?;
+        if !last.close.is_finite() || last.close <= 0.0 {
+            return None;
+        }
+        let previous_close = candles
+            .len()
+            .checked_sub(2)
+            .map(|index| candles[index].close)
+            .filter(|close| close.is_finite() && *close > 0.0);
+        let volume = (last.volume.is_finite() && last.volume > 0.0).then_some(last.volume);
+        // A daily candle opens at Shanghai midnight; quote it at the 15:00 close.
+        let timestamp_ms = Some(last.open_time + 15 * 3_600_000);
+        Some(super::wire::QuoteRow {
+            price: last.close,
+            previous_close,
+            volume,
+            timestamp_ms,
+        })
+    }
+}
+
 /// Asks `api/qt/stock/get` for one symbol when the batch endpoint fails.
 fn fetch_single(
     http: &dyn crate::ports::http::Http,
@@ -43,6 +82,14 @@ fn fetch_single(
     };
     let url = format!("{QUOTE_SINGLE_URL}?secid={id}&fields={QUOTE_SINGLE_FIELDS}");
     parse_single_quote(&get(http, &url)?)
+}
+
+/// Asks Tencent's batched quote host for mainland stocks and indices.
+fn get_tencent(http: &dyn Http, url: &str) -> Result<String, ProviderError> {
+    http.fetch(
+        DataSource::Eastmoney,
+        &Request::get(url).headers(&TENCENT_HEADERS),
+    )
 }
 
 impl QuoteSource for Eastmoney {
@@ -82,19 +129,66 @@ impl QuoteSource for Eastmoney {
                     }
                 }
                 Err(_) => {
-                    // The batch endpoint is often refused (TLS reset or WAF) while the single
-                    // endpoint works, so price each symbol of this chunk separately. A symbol the
-                    // single endpoint does not know is rejected; only transport failures remain
-                    // as a batch failure.
+                    // Eastmoney's quote hosts reset TLS on some networks. Ask Tencent in one
+                    // batch for the stocks and indices (its response is GBK, read lossily); what
+                    // it does not cover — Eastmoney sector boards — is then asked for singly.
+                    let mut unresolved = Vec::new();
+                    let mut tencent_codes = Vec::new();
+                    for symbol in symbols {
+                        match tencent_code(&symbol) {
+                            Some(code) => tencent_codes.push((symbol, code)),
+                            None => unresolved.push(symbol),
+                        }
+                    }
+                    let mut tencent_answered = false;
+                    if !tencent_codes.is_empty() {
+                        let query = tencent_codes
+                            .iter()
+                            .map(|(_, code)| code.as_str())
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        let url = format!("{QUOTE_TENCENT_URL}{query}");
+                        match get_tencent(self.http.as_ref(), &url) {
+                            Ok(body) => {
+                                let rows = parse_tencent_quotes(&body);
+                                tencent_answered = !rows.is_empty();
+                                for (symbol, _) in tencent_codes {
+                                    if let Some(row) = rows.get(&symbol) {
+                                        insert_row(&mut outcome, symbol, row);
+                                    } else {
+                                        unresolved.push(symbol);
+                                    }
+                                }
+                            }
+                            Err(_) => {
+                                unresolved.extend(
+                                    tencent_codes.into_iter().map(|(symbol, _)| symbol),
+                                );
+                            }
+                        }
+                    }
+                    // A symbol neither endpoint knows is rejected; only transport failures
+                    // remain as a batch failure. When Tencent already priced most of the chunk,
+                    // an Eastmoney-host failure on the remaining boards must not put the whole
+                    // source into backoff (and hide the quotes that did arrive).
                     let mut failed = Vec::new();
                     let mut first_error = None;
-                    for symbol in symbols {
+                    for symbol in unresolved {
                         match fetch_single(self.http.as_ref(), &symbol) {
                             Ok(Some(row)) => insert_row(&mut outcome, symbol, &row),
                             Ok(None) => {
                                 outcome.rejected.insert(symbol);
                             }
                             Err(error) => {
+                                if tencent_answered || tencent_code(&symbol).is_none() {
+                                    if let Some(row) = self.archived_quote(&symbol) {
+                                        insert_row(&mut outcome, symbol, &row);
+                                        continue;
+                                    }
+                                }
+                                if tencent_answered {
+                                    continue;
+                                }
                                 if first_error.is_none() {
                                     first_error = Some(error);
                                 }

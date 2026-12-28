@@ -427,6 +427,7 @@ fn a_failed_quote_batch_fails_the_symbols_it_asked_for() {
 fn a_refused_quote_batch_falls_back_to_single_symbol_quotes() {
     let rig = Rig::new();
     rig.http.on_raw("ulist.np/get", 500, "broken", &[]);
+    rig.http.on_raw("qt.gtimg.cn", 500, "broken", &[]);
     rig.http.on(
         "secid=1.600519",
         r#"{"rc":0,"data":{"f43":150093,"f47":29174,"f59":2,"f60":151644,"f86":1797567600}}"#,
@@ -461,14 +462,75 @@ fn a_refused_quote_batch_falls_back_to_single_symbol_quotes() {
     assert!(fetched.outcome.complete);
     let urls = rig.http.urls();
     assert!(urls[0].starts_with("https://push2.eastmoney.com/api/qt/ulist.np/get?"));
+    assert_eq!(urls[1], "https://qt.gtimg.cn/q=sh600519,sz000001");
     assert_eq!(
-        urls[1],
+        urls[2],
         "https://push2.eastmoney.com/api/qt/stock/get?secid=1.600519&fields=f43,f47,f59,f60,f86"
     );
     assert_eq!(
-        urls[2],
+        urls[3],
         "https://push2.eastmoney.com/api/qt/stock/get?secid=0.000001&fields=f43,f47,f59,f60,f86"
     );
+}
+
+#[test]
+fn a_refused_quote_batch_is_priced_from_tencent_when_its_host_answers() {
+    let rig = Rig::new();
+    rig.http.on_raw("ulist.np/get", 500, "broken", &[]);
+    let mut first = vec!["0"; 40];
+    first[3] = "1528.00";
+    first[4] = "1531.49";
+    first[6] = "27727";
+    first[30] = "20261228161448";
+    let mut second = vec!["0"; 40];
+    second[3] = "11.23";
+    second[4] = "11.20";
+    second[6] = "100000";
+    second[30] = "20261228161445";
+    let body = format!(
+        "v_sh600519=\"{}\";\nv_sz000001=\"{}\";",
+        first.join("~"),
+        second.join("~")
+    );
+    rig.http.on("qt.gtimg.cn", &body);
+    let asked = [
+        QuoteRequest::plain(DataSource::Eastmoney, "600519.SH"),
+        QuoteRequest::plain(DataSource::Eastmoney, "000001.SZ"),
+        QuoteRequest::plain(DataSource::Eastmoney, "BK1222"),
+    ];
+    let fetched = venue(&rig)
+        .fetch_quotes(Market::Spot, &asked)
+        .expect("quotes");
+    assert_eq!(fetched.outcome.quotes.len(), 2);
+    assert_eq!(fetched.outcome.quotes["600519.SH"].price, 1528.0);
+    assert_eq!(
+        fetched.outcome.quotes["600519.SH"].previous_day_price,
+        Some(1531.49)
+    );
+    assert_eq!(
+        fetched.outcome.quotes["600519.SH"].volume_24h,
+        Some(2_772_700.0)
+    );
+    let expected = shanghai_midnight(2026, 12, 28)
+        + 16 * HOUR_MS
+        + 14 * MINUTE_MS
+        + 48 * 1_000;
+    assert_eq!(
+        fetched.outcome.quotes["600519.SH"].timestamp_ms,
+        Some(expected)
+    );
+    assert_eq!(fetched.outcome.quotes["000001.SZ"].price, 11.23);
+    assert_eq!(
+        fetched.outcome.quotes["000001.SZ"].volume_24h,
+        Some(10_000_000.0)
+    );
+    let urls = rig.http.urls();
+    assert!(urls[0].starts_with("https://push2.eastmoney.com"));
+    assert_eq!(urls[1], "https://qt.gtimg.cn/q=sh600519,sz000001");
+    // The board is not covered by Tencent, so only it goes on to Eastmoney's single endpoint.
+    assert!(urls.iter().skip(2).all(|url| url.contains("secid=90.BK1222")));
+    // Its failure must not back off the source whose stocks Tencent just priced.
+    assert!(fetched.outcome.failed.is_empty());
 }
 
 #[test]

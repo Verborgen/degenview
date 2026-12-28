@@ -329,7 +329,10 @@ fn get_with(
     sleep: impl Fn(Duration),
 ) -> Result<String, Error> {
     fetch(agent, url, headers, retry, turn, sleep, |body| {
-        body.with_config().limit(max_body_bytes).read_to_string()
+        // Some public quote hosts answer in GBK (Tencent's `qt.gtimg.cn`). Keep the bytes
+        // readable for the ASCII fields instead of rejecting the body on invalid UTF-8.
+        let bytes = body.with_config().limit(max_body_bytes).read_to_vec()?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
     })
 }
 
