@@ -1,10 +1,15 @@
 //! Prices for a watchlist: `push2.eastmoney.com/api/qt/ulist.np/get?secids=1.600519,0.000001`
 //! answers every market it knows in one request; an unknown one is left out, and when none is
 //! known it answers `rc:102, data:null`, which is every symbol of the batch refused. The price
-//! (`f2`) and the previous close (`f18`) are scaled by `f1` decimal places.
+//! (`f2`) and the previous close (`f18`) are scaled by `f1` decimal places. When the batch
+//! endpoint is refused by the network or the server, each symbol is asked for by name through
+//! `api/qt/stock/get`, which stays reachable.
 
 use super::Eastmoney;
-use super::wire::{QUOTE_FIELDS, QUOTE_URL, get, parse_quotes, secid};
+use super::wire::{
+    QUOTE_FIELDS, QUOTE_SINGLE_FIELDS, QUOTE_SINGLE_URL, QUOTE_URL, get, parse_quotes,
+    parse_single_quote, secid,
+};
 use crate::error::ProviderError;
 use crate::venue::quotes::{Fetched, Outcome, QuoteRequest, QuoteSource};
 use degenview_market_core::exchange::Market;
@@ -12,6 +17,31 @@ use degenview_market_core::market::quote::SourceQuote;
 
 /// The most markets one `ulist.np` request carries.
 const BATCH: usize = 100;
+
+/// Inserts a parsed quote row under its watchlist symbol.
+fn insert_row(outcome: &mut Outcome, symbol: String, row: &super::wire::QuoteRow) {
+    outcome.quotes.insert(
+        symbol,
+        SourceQuote {
+            price: row.price,
+            previous_day_price: row.previous_close,
+            timestamp_ms: row.timestamp_ms,
+            ..SourceQuote::default()
+        },
+    );
+}
+
+/// Asks `api/qt/stock/get` for one symbol when the batch endpoint fails.
+fn fetch_single(
+    http: &dyn crate::ports::http::Http,
+    symbol: &str,
+) -> Result<Option<super::wire::QuoteRow>, ProviderError> {
+    let Some(id) = secid(symbol) else {
+        return Ok(None);
+    };
+    let url = format!("{QUOTE_SINGLE_URL}?secid={id}&fields={QUOTE_SINGLE_FIELDS}");
+    parse_single_quote(&get(http, &url)?)
+}
 
 impl QuoteSource for Eastmoney {
     fn batch_size(&self, _: Market) -> usize {
@@ -43,21 +73,37 @@ impl QuoteSource for Eastmoney {
                 Ok(rows) => {
                     for symbol in symbols {
                         if let Some(row) = rows.get(&symbol) {
-                            outcome.quotes.insert(
-                                symbol,
-                                SourceQuote {
-                                    price: row.price,
-                                    previous_day_price: row.previous_close,
-                                    timestamp_ms: row.timestamp_ms,
-                                    ..SourceQuote::default()
-                                },
-                            );
+                            insert_row(&mut outcome, symbol, row);
                         } else {
                             outcome.rejected.insert(symbol);
                         }
                     }
                 }
-                Err(error) => outcome.failed.push((symbols, error)),
+                Err(_) => {
+                    // The batch endpoint is often refused (TLS reset or WAF) while the single
+                    // endpoint works, so price each symbol of this chunk separately. A symbol the
+                    // single endpoint does not know is rejected; only transport failures remain
+                    // as a batch failure.
+                    let mut failed = Vec::new();
+                    let mut first_error = None;
+                    for symbol in symbols {
+                        match fetch_single(self.http.as_ref(), &symbol) {
+                            Ok(Some(row)) => insert_row(&mut outcome, symbol, &row),
+                            Ok(None) => {
+                                outcome.rejected.insert(symbol);
+                            }
+                            Err(error) => {
+                                if first_error.is_none() {
+                                    first_error = Some(error);
+                                }
+                                failed.push(symbol);
+                            }
+                        }
+                    }
+                    if let Some(error) = first_error {
+                        outcome.failed.push((failed, error));
+                    }
+                }
             }
         }
         outcome.complete = true;

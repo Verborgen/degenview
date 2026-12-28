@@ -415,6 +415,50 @@ fn a_failed_quote_batch_fails_the_symbols_it_asked_for() {
 }
 
 #[test]
+fn a_refused_quote_batch_falls_back_to_single_symbol_quotes() {
+    let rig = Rig::new();
+    rig.http.on_raw("ulist.np/get", 500, "broken", &[]);
+    rig.http.on(
+        "secid=1.600519",
+        r#"{"rc":0,"data":{"f43":150093,"f59":2,"f60":151644,"f86":1797567600}}"#,
+    );
+    rig.http.on(
+        "secid=0.000001",
+        r#"{"rc":0,"data":{"f43":1123,"f59":2,"f60":1120,"f86":1797567600}}"#,
+    );
+    let asked = [
+        QuoteRequest::plain(DataSource::Eastmoney, "600519.SH"),
+        QuoteRequest::plain(DataSource::Eastmoney, "000001.SZ"),
+    ];
+    let fetched = venue(&rig)
+        .fetch_quotes(Market::Spot, &asked)
+        .expect("quotes");
+    assert_eq!(fetched.outcome.quotes.len(), 2);
+    assert_eq!(fetched.outcome.quotes["600519.SH"].price, 1500.93);
+    assert_eq!(
+        fetched.outcome.quotes["600519.SH"].previous_day_price,
+        Some(1516.44)
+    );
+    assert_eq!(
+        fetched.outcome.quotes["600519.SH"].timestamp_ms,
+        Some(1_797_567_600_000)
+    );
+    assert_eq!(fetched.outcome.quotes["000001.SZ"].price, 11.23);
+    assert!(fetched.outcome.failed.is_empty());
+    assert!(fetched.outcome.complete);
+    let urls = rig.http.urls();
+    assert!(urls[0].starts_with("https://push2.eastmoney.com/api/qt/ulist.np/get?"));
+    assert_eq!(
+        urls[1],
+        "https://push2.eastmoney.com/api/qt/stock/get?secid=1.600519&fields=f43,f59,f60,f86"
+    );
+    assert_eq!(
+        urls[2],
+        "https://push2.eastmoney.com/api/qt/stock/get?secid=0.000001&fields=f43,f59,f60,f86"
+    );
+}
+
+#[test]
 fn quotes_are_asked_in_batches_of_a_hundred() {
     let rig = Rig::new();
     for _ in 0..3 {

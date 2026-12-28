@@ -19,6 +19,11 @@ use std::collections::HashMap;
 
 pub(super) const KLINE_URL: &str = "https://push2his.eastmoney.com/api/qt/stock/kline/get";
 pub(super) const QUOTE_URL: &str = "https://push2.eastmoney.com/api/qt/ulist.np/get";
+/// The per-symbol quote endpoint. It stays reachable when the batch `ulist.np` endpoint is
+/// refused, so it is the fallback for watchlist prices.
+pub(super) const QUOTE_SINGLE_URL: &str = "https://push2.eastmoney.com/api/qt/stock/get";
+/// The single quote's columns: price, decimals, previous close, and the quote's Unix timestamp.
+pub(super) const QUOTE_SINGLE_FIELDS: &str = "f43,f59,f60,f86";
 pub(super) const SEARCH_URL: &str = "https://searchapi.eastmoney.com/api/suggest/get";
 pub(super) const SEARCH_TOKEN: &str = "D43BF722C8E33BDC906FB84D85E326E8";
 
@@ -280,6 +285,48 @@ pub(super) fn parse_quotes(body: &str) -> Result<HashMap<String, QuoteRow>, Prov
         );
     }
     Ok(quotes)
+}
+
+/// One single-symbol quote answer (`api/qt/stock/get`): `f43` price, `f59` decimals, `f60`
+/// previous close and `f86` the quote's Unix timestamp. `None` when the symbol has no price.
+pub(super) fn parse_single_quote(body: &str) -> Result<Option<QuoteRow>, ProviderError> {
+    let value = json(DataSource::Eastmoney, body)?;
+    let rc = whole(value.get("rc")).unwrap_or(0);
+    let data = value.get("data");
+    if rc != 0 {
+        if data.is_none_or(Value::is_null) && unknown_rc(rc) {
+            return Ok(None);
+        }
+        return Err(ProviderError::malformed(
+            DataSource::Eastmoney,
+            format!("single quote rc {rc}"),
+        ));
+    }
+    let Some(data) = data.filter(|data| !data.is_null()) else {
+        return Ok(None);
+    };
+    let decimals = number(data.get("f59"))
+        .filter(|places| places.is_finite() && (0.0..=6.0).contains(places))
+        .map_or(2, |places| places as i32);
+    let scale = 10f64.powi(decimals);
+    let previous_close = number(data.get("f60"))
+        .filter(|close| *close > 0.0)
+        .map(|close| close / scale);
+    let price = number(data.get("f43"))
+        .filter(|price| *price > 0.0)
+        .map(|price| price / scale)
+        .or(previous_close);
+    let Some(price) = price else {
+        return Ok(None);
+    };
+    let timestamp_ms = number(data.get("f86"))
+        .filter(|seconds| *seconds > 0.0)
+        .map(|seconds| (seconds as i64).saturating_mul(1_000));
+    Ok(Some(QuoteRow {
+        price,
+        previous_close,
+        timestamp_ms,
+    }))
 }
 
 /// One row of the suggest service's table, its fields as strings.
