@@ -586,6 +586,14 @@ impl eframe::App for DegenViewApp {
     /// was not called off. Only here is exit certain; starting it earlier left a second instance
     /// beside this one whenever the quit was cancelled or slow.
     fn on_exit(&mut self) {
+        // Closing the app is a last chance to upload: persist the in-memory layout and push
+        // anything still waiting in the outbox before the worker is torn down with the process.
+        self.tabs.each_chart(|workspace| {
+            workspace.flush_autosave();
+        });
+        self.save_session();
+        self.sync
+            .flush_before_exit(Duration::from_secs(20));
         // Stops the MCP server and writes the activity log's last rows (they are otherwise
         // written about once a second, so a quit would lose the final moments).
         self.mcp.shutdown();

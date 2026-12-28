@@ -593,6 +593,12 @@ pub fn sync_all() -> FullSyncReport {
     sync_all_in(&dir)
 }
 
+/// Same as [`sync_all`], but reads the client-style files from `dir` (for example the local mirror
+/// of the files synced from the VPS).
+pub fn sync_all_from(dir: &Path) -> FullSyncReport {
+    sync_all_in(dir)
+}
+
 fn sync_all_in(dir: &Path) -> FullSyncReport {
     let archive = wiring::archive::shared();
     let now = crate::clock::now_ms();

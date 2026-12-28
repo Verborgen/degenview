@@ -1,0 +1,22 @@
+[Unit]
+Description=DegenView private sync server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=degenview
+Group=degenview
+WorkingDirectory=/srv/degenview-sync
+ExecStart=/usr/bin/python3 /opt/degenview-sync/server.py
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/degenview-sync
+MemoryMax=384M
+
+[Install]
+WantedBy=multi-user.target

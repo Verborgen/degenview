@@ -5,6 +5,7 @@
 #[cfg(test)]
 pub mod mock;
 pub mod native;
+pub mod vps;
 
 use super::record::{RecordName, SyncRecord};
 use std::sync::Arc;
@@ -238,6 +239,10 @@ pub trait TransportFactory: Send + Sync {
     /// `Production` or `Development`, or why iCloud cannot work in this build as signed.
     fn environment(&self) -> Result<String, String>;
     fn create(&self, events: EventSink) -> Box<dyn SyncTransport + Send>;
+    /// The self-hosted VPS server, rather than Apple's CloudKit.
+    fn is_vps(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

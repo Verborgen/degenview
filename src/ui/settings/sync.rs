@@ -184,6 +184,11 @@ pub fn body(ui: &mut egui::Ui, sync: &SyncHost, now_ms: i64) {
 }
 
 fn show(ui: &mut egui::Ui, sync: &SyncHost, view: &SyncView, now_ms: i64) {
+    #[cfg(windows)]
+    {
+        crate::ui::settings::vps_account::panel(ui, sync, view, now_ms);
+        return;
+    }
     if !setup(ui, sync, view, now_ms) {
         return;
     }
@@ -207,6 +212,10 @@ pub(in crate::ui) fn setup(
     view: &SyncView,
     now_ms: i64,
 ) -> bool {
+    #[cfg(windows)]
+    {
+        return crate::ui::settings::vps_account::panel(ui, sync, view, now_ms);
+    }
     if let Some(reason) = &view.unavailable {
         kit::notice_card(
             ui,

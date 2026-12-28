@@ -11,6 +11,7 @@ pub mod scripts;
 use crate::clock::now_ms;
 use crate::host::sync::scripts::StoreScriptSink;
 use crate::i18n::tr;
+use crate::service::vps_sync;
 use crate::store::SharedStore;
 use crate::store::scripts::ScriptStore;
 use crate::store::sync::ConflictSummary;
@@ -155,6 +156,8 @@ enum WorkerMsg {
     Restart,
     ClearPause,
     SyncNow,
+    /// Push what is waiting, then answer when the worker has accepted the request.
+    Flush(mpsc::Sender<()>),
     DeleteCloudData,
     Tick,
     /// Only tests end the worker early; the process exiting ends it otherwise.
@@ -188,6 +191,8 @@ struct Shared {
     apply_error: Option<String>,
     /// Why the last thing the user asked for did not happen, shown until they ask for another.
     host_error: Option<String>,
+    /// Whether the self-hosted server sync was already switched on automatically for this sign-in.
+    vps_auto_started: bool,
 }
 
 struct ApplyRetry {
@@ -420,12 +425,64 @@ impl SyncHost {
         lock(&self.store).sync_enabled()
     }
 
-    /// What the interface draws.
+    /// The interface draws.
     pub fn view(&self) -> SyncView {
         lock(&self.shared)
             .view
             .clone()
             .unwrap_or_else(|| SyncView::initial(None))
+    }
+
+    /// The Windows build syncs with the user's own VPS instead of Apple's CloudKit.
+    fn is_vps(&self) -> bool {
+        self.factory
+            .as_deref()
+            .is_some_and(|factory| factory.is_vps())
+    }
+
+    /// Called after signing in, registering or signing out of the VPS account.
+    pub fn vps_login_changed(&self) {
+        if !self.is_vps() {
+            return;
+        }
+        lock(&self.shared).vps_auto_started = false;
+        self.tell(WorkerMsg::Stop);
+        (self.repaint)();
+    }
+
+    /// Signing in starts sync by itself: switch it on once, accept the account binding and merge
+    /// the two sides, without asking the user to walk through CloudKit's prompts.
+    fn auto_prepare_vps(&self) {
+        if !self.is_vps() || !vps_sync::is_logged_in() {
+            if self.is_vps() {
+                lock(&self.shared).vps_auto_started = false;
+            }
+            return;
+        }
+        let first_time = {
+            let mut shared = lock(&self.shared);
+            if shared.vps_auto_started {
+                false
+            } else {
+                shared.vps_auto_started = true;
+                true
+            }
+        };
+        if first_time {
+            if self.store_enabled() {
+                if self.sender().is_none() {
+                    self.start_worker();
+                } else {
+                    self.tell(WorkerMsg::Restart);
+                }
+            } else {
+                self.enable();
+            }
+        }
+        if lock(&self.shared).pending_account.is_some() {
+            self.run(SyncAction::ConfirmAccount);
+        }
+        vps_sync::kline::request_sync(false);
     }
 
     /// Queues an action for the next `tick`; the interface never blocks on sync.
@@ -442,6 +499,47 @@ impl SyncHost {
     /// A script was saved, renamed or deleted: look for changes soon.
     pub fn note_scripts_changed(&self) {
         lock(&self.shared).scripts_changed_at = Some(Instant::now());
+    }
+
+    /// Best-effort final upload when the app exits, so changes made just before closing still reach
+    /// the sync server. Returns after the outbox is empty or `timeout` elapses.
+    pub fn flush_before_exit(&self, timeout: Duration) {
+        if !self.is_vps() || !vps_sync::is_logged_in() || !self.store_enabled() {
+            return;
+        }
+        if self.sender().is_none() {
+            self.start_worker();
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let (done_tx, done_rx) = mpsc::channel();
+        self.tell(WorkerMsg::Flush(done_tx));
+        if done_rx.recv_timeout(Duration::from_secs(1)).is_err() {
+            return;
+        }
+        let start = Instant::now();
+        // Let the worker process the request and move the phase to Syncing before inspecting it.
+        std::thread::sleep(Duration::from_millis(120));
+        loop {
+            let pending = lock(&self.store)
+                .outbox()
+                .map(|rows| {
+                    rows.iter()
+                        .filter(|row| {
+                            row.state == crate::store::sync::OutboxState::Pending
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
+            let phase = lock(&self.shared).view.as_ref().map(|view| view.phase);
+            let syncing = matches!(phase, Some(Phase::Syncing));
+            if pending == 0 && !syncing {
+                return;
+            }
+            if start.elapsed() >= timeout {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(120));
+        }
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -506,6 +604,7 @@ impl SyncHost {
     /// shows. Returns what was applied so the app can reload the stores it holds in memory.
     pub fn tick(&self) -> Vec<ApplyReport> {
         lock(&self.shared).last_tick = Some(Instant::now());
+        self.auto_prepare_vps();
         let actions = std::mem::take(&mut lock(&self.shared).actions);
         for action in actions {
             self.run(action);
@@ -561,6 +660,19 @@ impl SyncHost {
         }
         self.scan_scripts_if_due();
         self.refresh_view();
+        if self.is_vps()
+            && vps_sync::is_logged_in()
+            && self
+                .view()
+                .prompt
+                .as_ref()
+                .is_some_and(|prompt| matches!(prompt, SyncPrompt::Join(_)))
+        {
+            // First sync on this computer: merge the local data with what the VPS already holds.
+            // Merge never discards either side, and later launches never ask again.
+            self.join(JoinMode::Merge);
+            self.refresh_view();
+        }
         std::mem::take(&mut lock(&self.shared).reports)
     }
 
@@ -645,6 +757,9 @@ impl SyncHost {
             SyncAction::SyncNow => {
                 self.tell(WorkerMsg::SyncNow);
                 self.note_scripts_changed();
+                if self.is_vps() {
+                    vps_sync::kline::request_sync(true);
+                }
             }
             SyncAction::ConfirmAccount => {
                 let hash = lock(&self.shared).pending_account.take();
@@ -1000,6 +1115,12 @@ fn run_worker<T: SyncTransport>(
             }
             Ok(WorkerMsg::ClearPause) => core.clear_pause(),
             Ok(WorkerMsg::SyncNow) => core.request_sync(),
+            Ok(WorkerMsg::Flush(reply)) => {
+                core.request_sync();
+                // Queue any last-moment local rows right away instead of waiting for the next tick.
+                core.tick();
+                let _ = reply.send(());
+            }
             Ok(WorkerMsg::DeleteCloudData) => core.delete_cloud_data(),
             Ok(WorkerMsg::Tick) | Err(RecvTimeoutError::Timeout) => core.tick(),
             Ok(WorkerMsg::Shutdown) | Err(RecvTimeoutError::Disconnected) => {

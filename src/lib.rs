@@ -28,6 +28,7 @@ use eframe::egui;
 
 pub use crash_report::{install_panic_hook, note as note_startup};
 pub use sync::transport::native::{CloudKitFactory, NativeApi};
+pub use sync::transport::vps::VpsSyncFactory;
 pub use sync::transport::{EventSink, TransportFactory};
 
 pub fn run_gui() -> Result<(), Box<dyn std::error::Error>> {

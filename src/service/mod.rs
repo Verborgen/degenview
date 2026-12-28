@@ -31,6 +31,7 @@ pub mod system;
 pub mod taker_flow;
 pub mod tradingview;
 pub mod update;
+pub mod vps_sync;
 pub mod watchlist_quotes;
 pub mod watchlist_sync;
 pub mod webhook;

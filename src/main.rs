@@ -41,7 +41,14 @@ fn icloud() -> Option<std::sync::Arc<dyn degenview::TransportFactory>> {
 
 #[cfg(not(all(target_os = "macos", feature = "icloud")))]
 fn icloud() -> Option<std::sync::Arc<dyn degenview::TransportFactory>> {
-    None
+    #[cfg(windows)]
+    {
+        Some(std::sync::Arc::new(degenview::VpsSyncFactory::new()))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
 }
 
 /// A GUI-subsystem build has no console, so a startup failure or a panic would vanish; show it in a dialog.

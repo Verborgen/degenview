@@ -24,4 +24,6 @@ pub mod storage;
 pub mod sync;
 pub(in crate::ui) mod theme_parts;
 pub mod tiingo;
+#[cfg(windows)]
+pub mod vps_account;
 pub mod window;
